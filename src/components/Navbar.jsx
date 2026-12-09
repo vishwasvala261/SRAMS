@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { SramsLogoIcon } from './Icons.jsx';
+import ThemeToggle from './ThemeToggle.jsx';
 import { RouteLink, useRouter } from '../router.jsx';
 
 export default function Navbar({ selectedRoleTitle }) {
@@ -38,72 +39,76 @@ export default function Navbar({ selectedRoleTitle }) {
             </RouteLink>
           )}
 
-          <button
-            type="button"
-            className="mobile-menu-btn"
-            aria-expanded={menuOpen}
-            aria-label="Toggle navigation menu"
-            onClick={() => setMenuOpen((prev) => !prev)}
-          >
-            <span className="hamburger-line" />
-            <span className="hamburger-line" />
-            <span className="hamburger-line" />
-          </button>
+          <div className="navbar-right-controls">
+            <div className={`nav-menu ${menuOpen ? 'is-open' : ''}`}>
+              <ul className="nav-links">
+                <li>
+                  {isHome ? (
+                    <a href="#home" onClick={closeMenu}>Home</a>
+                  ) : (
+                    <RouteLink to="/" onClick={closeMenu}>Home</RouteLink>
+                  )}
+                </li>
+                <li>
+                  {isHome ? (
+                    <a href="#about" onClick={closeMenu}>About</a>
+                  ) : (
+                    <RouteLink to="/#about" onClick={closeMenu}>About</RouteLink>
+                  )}
+                </li>
+                <li>
+                  {isHome ? (
+                    <a href="#features" onClick={closeMenu}>Features</a>
+                  ) : (
+                    <RouteLink to="/#features" onClick={closeMenu}>Features</RouteLink>
+                  )}
+                </li>
+                <li>
+                  {isHome ? (
+                    <a href="#contact" onClick={closeMenu}>Contact</a>
+                  ) : (
+                    <RouteLink to="/#contact" onClick={closeMenu}>Contact</RouteLink>
+                  )}
+                </li>
+                <li>
+                  <RouteLink
+                    to="/admin/register"
+                    className={pathname === '/admin/register' ? 'is-active-link' : ''}
+                    onClick={closeMenu}
+                  >
+                    Dept. Registration
+                  </RouteLink>
+                </li>
+              </ul>
 
-          <div className={`nav-menu ${menuOpen ? 'is-open' : ''}`}>
-            <ul className="nav-links">
-              <li>
-                {isHome ? (
-                  <a href="#home" onClick={closeMenu}>Home</a>
-                ) : (
-                  <RouteLink to="/" onClick={closeMenu}>Home</RouteLink>
-                )}
-              </li>
-              <li>
-                {isHome ? (
-                  <a href="#about" onClick={closeMenu}>About</a>
-                ) : (
-                  <RouteLink to="/#about" onClick={closeMenu}>About</RouteLink>
-                )}
-              </li>
-              <li>
-                {isHome ? (
-                  <a href="#features" onClick={closeMenu}>Features</a>
-                ) : (
-                  <RouteLink to="/#features" onClick={closeMenu}>Features</RouteLink>
-                )}
-              </li>
-              <li>
-                {isHome ? (
-                  <a href="#contact" onClick={closeMenu}>Contact</a>
-                ) : (
-                  <RouteLink to="/#contact" onClick={closeMenu}>Contact</RouteLink>
-                )}
-              </li>
-              <li>
+              {isHome ? (
+                <a href="#login-as" className="btn btn-primary nav-login-btn" onClick={closeMenu}>
+                  {selectedRoleTitle ? `Role: ${selectedRoleTitle}` : 'Login As'}
+                </a>
+              ) : (
                 <RouteLink
-                  to="/admin/register"
-                  className={pathname === '/admin/register' ? 'is-active-link' : ''}
+                  to="/#login-as"
+                  className="btn btn-primary nav-login-btn"
                   onClick={closeMenu}
                 >
-                  Dept. Registration
+                  Login As
                 </RouteLink>
-              </li>
-            </ul>
+              )}
+            </div>
 
-            {isHome ? (
-              <a href="#login-as" className="btn btn-primary nav-login-btn" onClick={closeMenu}>
-                {selectedRoleTitle ? `Role: ${selectedRoleTitle}` : 'Login As'}
-              </a>
-            ) : (
-              <RouteLink
-                to="/#login-as"
-                className="btn btn-primary nav-login-btn"
-                onClick={closeMenu}
-              >
-                Login As
-              </RouteLink>
-            )}
+            <ThemeToggle variant="navbar" />
+
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              aria-expanded={menuOpen}
+              aria-label="Toggle navigation menu"
+              onClick={() => setMenuOpen((prev) => !prev)}
+            >
+              <span className="hamburger-line" />
+              <span className="hamburger-line" />
+              <span className="hamburger-line" />
+            </button>
           </div>
         </div>
       </nav>

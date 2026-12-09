@@ -1,12 +1,27 @@
 import React from 'react';
 import { RouterProvider, useRouter, RouteLink } from './router.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { EngineerAuthProvider } from './context/EngineerAuthContext.jsx';
+import { ThemeProvider } from './context/ThemeContext.jsx';
 import HomePage from './pages/HomePage.jsx';
 import DepartmentRegistration from './pages/admin/DepartmentRegistration.jsx';
 import AdminLogin from './pages/admin/AdminLogin.jsx';
 import AdminPortal from './pages/admin/AdminPortal.jsx';
 import AdminDashboard from './pages/admin/AdminDashboard.jsx';
+import AdminInspections from './pages/admin/AdminInspections.jsx';
+import AdminScheduleInspection from './pages/admin/AdminScheduleInspection.jsx';
+import EngineerManagement from './pages/admin/EngineerManagement.jsx';
+import EngineerLogin from './pages/engineer/EngineerLogin.jsx';
+import EngineerDashboard from './pages/engineer/EngineerDashboard.jsx';
+import EngineerDetails from './pages/engineer/EngineerDetails.jsx';
+import EngineerNotifications from './pages/engineer/EngineerNotifications.jsx';
+import MyInspections from './pages/engineer/MyInspections.jsx';
+import MyScheduledInspections from './pages/engineer/MyScheduledInspections.jsx';
+import NewInspection from './pages/engineer/NewInspection.jsx';
+import NewInspectionSelection from './pages/engineer/NewInspectionSelection.jsx';
+import EngineerModulePlaceholder from './pages/engineer/EngineerModulePlaceholder.jsx';
 import ProtectedAdminRoute from './components/admin/ProtectedAdminRoute.jsx';
+import ProtectedEngineerRoute from './components/engineer/ProtectedEngineerRoute.jsx';
 import Navbar from './components/Navbar.jsx';
 
 function AppRoutes() {
@@ -37,6 +52,124 @@ function AppRoutes() {
       <ProtectedAdminRoute>
         <AdminDashboard />
       </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/engineers') {
+    return (
+      <ProtectedAdminRoute>
+        <EngineerManagement />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/inspections/new') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminScheduleInspection />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/inspections') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminInspections />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/engineer/login') {
+    return <EngineerLogin />;
+  }
+
+  if (pathname === '/engineer/dashboard' || pathname === '/engineer') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerDashboard />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections/new') {
+    const params = new URLSearchParams(window.location.search);
+    const hasWizardTarget = Boolean(params.get('assignment') || params.get('draft'));
+    return (
+      <ProtectedEngineerRoute>
+        {hasWizardTarget ? <NewInspection /> : <NewInspectionSelection />}
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections/scheduled') {
+    return (
+      <ProtectedEngineerRoute>
+        <MyScheduledInspections />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections/form') {
+    return (
+      <ProtectedEngineerRoute>
+        <NewInspection />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections') {
+    return (
+      <ProtectedEngineerRoute>
+        <MyInspections />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/assessment') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="road-assessment" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/reports') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="inspection-reports" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/complaints') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="citizen-complaints" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/maintenance') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="maintenance-tracking" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/notifications') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerNotifications />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/profile' || pathname === '/engineer/details') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerDetails />
+      </ProtectedEngineerRoute>
     );
   }
 
@@ -71,10 +204,14 @@ function AppRoutes() {
 
 export default function App() {
   return (
-    <RouterProvider>
-      <AuthProvider>
-        <AppRoutes />
-      </AuthProvider>
-    </RouterProvider>
+    <ThemeProvider>
+      <RouterProvider>
+        <AuthProvider>
+          <EngineerAuthProvider>
+            <AppRoutes />
+          </EngineerAuthProvider>
+        </AuthProvider>
+      </RouterProvider>
+    </ThemeProvider>
   );
 }

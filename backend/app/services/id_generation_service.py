@@ -14,14 +14,17 @@ Format:  {STATE CODE}{CITY CODE}{DDMM}{SERIAL}      e.g. MHPN071201
 
 import re
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..models.assignment import AssignmentIdCounter
 from ..models.department import DepartmentIdCounter
-from ..utils.state_codes import state_abbreviation
+from ..models.engineer import EngineerSequenceCounter
+from ..models.inspection import InspectionIdCounter
+from ..utils.state_codes import LGD_STATE_TO_ABBREVIATION, state_abbreviation
 
 IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST; avoids a tzdata dependency.
 
@@ -129,3 +132,190 @@ def next_department_id(session: Session, prefix: str) -> str:
         .with_for_update()
     ).scalar_one()
     return f"{prefix}{format_serial(serial)}"
+
+
+def next_engineer_sequence(session: Session, department_id: str) -> int:
+    """
+    Atomically reserve the next Civil Engineer sequence for a department.
+    Must run inside the engineer-creation transaction: the counter row stays locked
+    until commit (concurrent requests queue), and a rollback releases the number.
+    """
+    dialect = session.get_bind().dialect.name
+    if dialect == "mysql":
+        from sqlalchemy.dialects.mysql import insert
+
+        stmt = insert(EngineerSequenceCounter).values(
+            department_id=department_id, last_sequence=1
+        ).on_duplicate_key_update(last_sequence=EngineerSequenceCounter.last_sequence + 1)
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+
+        stmt = insert(EngineerSequenceCounter).values(
+            department_id=department_id, last_sequence=1
+        ).on_conflict_do_update(
+            index_elements=["department_id"],
+            set_={"last_sequence": EngineerSequenceCounter.last_sequence + 1},
+        )
+    else:
+        raise IdGenerationError(f"Unsupported database dialect: {dialect}")
+
+    session.execute(stmt)
+    return session.execute(
+        select(EngineerSequenceCounter.last_sequence)
+        .where(EngineerSequenceCounter.department_id == department_id)
+        .with_for_update()
+    ).scalar_one()
+
+
+_VALID_STATE_ABBREVIATIONS = frozenset(LGD_STATE_TO_ABBREVIATION.values())
+
+
+def resolve_state_abbreviation(state_code_or_lgd: str) -> str:
+    """Resolve an LGD state code (or existing 2-letter ISO code) to an official 2-letter code."""
+    raw = str(state_code_or_lgd or "").strip()
+    mapped = state_abbreviation(raw)
+    if mapped:
+        return mapped
+    upper = raw.upper()
+    if upper in _VALID_STATE_ABBREVIATIONS:
+        return upper
+    raise IdGenerationError(f"No state code mapping for state {state_code_or_lgd!r}")
+
+
+def district_code(district_name: str) -> str:
+    """
+    First and third alphabetic letters of the registered district name (uppercase).
+    Examples: Gandhinagar -> GN, Pune -> PN, Surat -> SR.
+    """
+    return city_code(district_name)
+
+
+def format_engineer_sequence(sequence: int) -> str:
+    """Three-digit zero-padded department-wise creation sequence (001..999, then 1000+)."""
+    if not isinstance(sequence, int) or sequence < 1:
+        raise IdGenerationError(f"Invalid engineer sequence: {sequence!r}")
+    return f"{sequence:03d}"
+
+
+def build_engineer_id(
+    state_code: str,
+    district_name: str,
+    sequence: int,
+    joining_date: date,
+    now: Optional[datetime] = None,
+) -> str:
+    """
+    Build a Civil Engineer ID in the exact format:
+      {YY}{STATE_CODE}CER{SEQUENCE}{DISTRICT_CODE}{DDMM}
+    Example: 26GJCER001GN2711
+    """
+    if not isinstance(joining_date, date):
+        raise IdGenerationError("joining_date must be a valid date")
+
+    moment = now.astimezone(IST) if now else datetime.now(IST)
+    yy = moment.strftime("%y")
+    st_code = resolve_state_abbreviation(state_code)
+    seq_code = format_engineer_sequence(sequence)
+    dist_code = district_code(district_name)
+    ddmm = joining_date.strftime("%d%m")
+    return f"{yy}{st_code}CER{seq_code}{dist_code}{ddmm}"
+
+
+def next_inspection_sequence(session: Session, department_id: str) -> int:
+    """
+    Atomically reserve the next Inspection sequence for a department inside the
+    active transaction. Row-locked until commit; rollback releases the number.
+    """
+    dialect = session.get_bind().dialect.name
+    if dialect == "mysql":
+        from sqlalchemy.dialects.mysql import insert
+
+        stmt = insert(InspectionIdCounter).values(
+            department_id=department_id, last_sequence=1
+        ).on_duplicate_key_update(last_sequence=InspectionIdCounter.last_sequence + 1)
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+
+        stmt = insert(InspectionIdCounter).values(
+            department_id=department_id, last_sequence=1
+        ).on_conflict_do_update(
+            index_elements=["department_id"],
+            set_={"last_sequence": InspectionIdCounter.last_sequence + 1},
+        )
+    else:
+        raise IdGenerationError(f"Unsupported database dialect: {dialect}")
+
+    session.execute(stmt)
+    return session.execute(
+        select(InspectionIdCounter.last_sequence)
+        .where(InspectionIdCounter.department_id == department_id)
+        .with_for_update()
+    ).scalar_one()
+
+
+def build_inspection_id(
+    state_code: str,
+    sequence: int,
+    now: Optional[datetime] = None,
+) -> str:
+    """
+    Build a unique Inspection ID: INSP-{YY}{STATE_CODE}-{SEQUENCE:04d}.
+    Example: INSP-26GJ-0001
+    """
+    if not isinstance(sequence, int) or sequence < 1:
+        raise IdGenerationError(f"Invalid inspection sequence: {sequence!r}")
+
+    moment = now.astimezone(IST) if now else datetime.now(IST)
+    yy = moment.strftime("%y")
+    st_code = resolve_state_abbreviation(state_code)
+    return f"INSP-{yy}{st_code}-{sequence:04d}"
+
+
+def next_assignment_sequence(session: Session, department_id: str) -> int:
+    """
+    Atomically reserve the next Inspection Assignment sequence for a department inside the
+    active transaction. Row-locked until commit; rollback releases the number.
+    """
+    dialect = session.get_bind().dialect.name
+    if dialect == "mysql":
+        from sqlalchemy.dialects.mysql import insert
+
+        stmt = insert(AssignmentIdCounter).values(
+            department_id=department_id, last_sequence=1
+        ).on_duplicate_key_update(last_sequence=AssignmentIdCounter.last_sequence + 1)
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+
+        stmt = insert(AssignmentIdCounter).values(
+            department_id=department_id, last_sequence=1
+        ).on_conflict_do_update(
+            index_elements=["department_id"],
+            set_={"last_sequence": AssignmentIdCounter.last_sequence + 1},
+        )
+    else:
+        raise IdGenerationError(f"Unsupported database dialect: {dialect}")
+
+    session.execute(stmt)
+    return session.execute(
+        select(AssignmentIdCounter.last_sequence)
+        .where(AssignmentIdCounter.department_id == department_id)
+        .with_for_update()
+    ).scalar_one()
+
+
+def build_assignment_id(
+    state_code: str,
+    sequence: int,
+    now: Optional[datetime] = None,
+) -> str:
+    """
+    Build a unique Inspection Assignment ID: ASGN-{YY}{STATE_CODE}-{SEQUENCE:04d}.
+    Example: ASGN-26MH-0001
+    """
+    if not isinstance(sequence, int) or sequence < 1:
+        raise IdGenerationError(f"Invalid assignment sequence: {sequence!r}")
+
+    moment = now.astimezone(IST) if now else datetime.now(IST)
+    yy = moment.strftime("%y")
+    st_code = resolve_state_abbreviation(state_code)
+    return f"ASGN-{yy}{st_code}-{sequence:04d}"

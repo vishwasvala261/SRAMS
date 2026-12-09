@@ -36,12 +36,29 @@ def create_app(
         PERMANENT_SESSION_LIFETIME=config.permanent_session_lifetime,
     )
 
-    from .routes import auth_routes, department_routes, location_routes, web_routes
+    from .routes import (
+        assignment_routes,
+        auth_routes,
+        department_routes,
+        engineer_auth_routes,
+        engineer_routes,
+        inspection_routes,
+        location_routes,
+        web_routes,
+    )
+    from .services.assignment_service import AssignmentService
     from .services.authentication_service import AuthenticationService
     from .services.directory_service import LocationDirectoryService
+    from .services.engineer_auth_service import EngineerAuthService
+    from .services.engineer_service import EngineerService
+    from .services.inspection_service import InspectionService
+    from .services.notification_service import NotificationService
     from .services.registration_service import RegistrationService
+    from .services.road_lookup_service import RoadLookupService
 
-    database = database or Database(config.database_url)
+    database = database or Database(
+        config.database_url, connect_args=config.database_connect_args
+    )
     directory_service = directory_service or LocationDirectoryService()
     registration = RegistrationService(
         database,
@@ -54,6 +71,27 @@ def create_app(
         session_ttl_seconds=config.session_ttl_seconds,
         clock=clock,
     )
+    engineers = EngineerService(
+        database,
+        password_hash_method=config.password_hash_method,
+        clock=clock,
+    )
+    engineer_auth = EngineerAuthService(
+        database,
+        session_ttl_seconds=config.session_ttl_seconds,
+        clock=clock,
+    )
+    notifications = NotificationService(database, clock=clock)
+    assignments = AssignmentService(database, notifications, clock=clock)
+    road_lookup = RoadLookupService(api_base_url=config.road_lookup_api_url)
+    inspections = InspectionService(
+        database,
+        upload_dir=config.inspection_upload_dir,
+        max_photo_size_bytes=config.max_photo_size_bytes,
+        max_photos_per_inspection=config.max_photos_per_inspection,
+        notifications=notifications,
+        clock=clock,
+    )
 
     app.extensions["srams"] = {
         "config": config,
@@ -61,6 +99,12 @@ def create_app(
         "directory": directory_service,
         "registration": registration,
         "authentication": authentication,
+        "engineers": engineers,
+        "engineer_auth": engineer_auth,
+        "inspections": inspections,
+        "assignments": assignments,
+        "notifications": notifications,
+        "road_lookup": road_lookup,
     }
 
     @app.after_request
@@ -69,7 +113,9 @@ def create_app(
         if origin in config.allowed_origins:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Credentials"] = "true"
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = (
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            )
             response.headers["Access-Control-Allow-Headers"] = (
                 "Content-Type, Accept, X-CSRF-Token"
             )
@@ -91,8 +137,29 @@ def create_app(
             413,
         )
 
+    @app.errorhandler(405)
+    def method_not_allowed(_error):
+        if request.path.startswith("/api/"):
+            resp = jsonify(
+                {
+                    "success": False,
+                    "error": {
+                        "code": "METHOD_NOT_ALLOWED",
+                        "message": "This operation is not supported for the requested resource.",
+                    },
+                }
+            )
+            resp.status_code = 405
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        return "Method Not Allowed", 405
+
     app.register_blueprint(location_routes.bp)
     app.register_blueprint(department_routes.bp)
     app.register_blueprint(auth_routes.bp)
+    app.register_blueprint(engineer_routes.bp)
+    app.register_blueprint(engineer_auth_routes.bp)
+    app.register_blueprint(inspection_routes.bp)
+    app.register_blueprint(assignment_routes.bp)
     app.register_blueprint(web_routes.bp)
     return app

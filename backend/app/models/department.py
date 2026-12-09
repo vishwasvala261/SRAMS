@@ -53,6 +53,11 @@ class Department(Base):
         order_by="Administrator.admin_number",
         cascade="all, delete-orphan",
     )
+    engineers: Mapped[List["Engineer"]] = relationship(  # noqa: F821
+        back_populates="department",
+        primaryjoin="Department.department_id == Engineer.department_id",
+        order_by="Engineer.department_sequence",
+    )
 
 
 class DepartmentIdCounter(Base):

@@ -1,23 +1,69 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AdminUiIcon } from '../../Icons.jsx';
+import ThemeToggle from '../../ThemeToggle.jsx';
 import NotificationDropdown from './NotificationDropdown.jsx';
 import AdminProfileDropdown from './AdminProfileDropdown.jsx';
+import { useRouter } from '../../../router.jsx';
+import {
+  listAdminNotifications,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead
+} from '../../../services/notificationService.js';
 
 export default function DashboardHeader({
   title = 'Road Condition & Maintenance Priority Dashboard',
   subtitle = 'Monitor road conditions and maintenance priorities across your jurisdiction.',
   user,
-  notifications = [],
+  notifications,
   isSigningOut = false,
   onOpenMobileMenu,
   onOpenProfile,
   onOpenAccountSettings,
   onLogout
 }) {
+  const { navigate } = useRouter();
   const [openMenu, setOpenMenu] = useState(null); // 'notifications' | 'profile' | null
+  const [liveNotifications, setLiveNotifications] = useState([]);
   const actionsRef = useRef(null);
 
-  const unreadCount = notifications.filter((item) => Boolean(item?.unread)).length;
+  const isControlled = Array.isArray(notifications) && notifications.length > 0;
+  const effectiveNotifications = isControlled ? notifications : liveNotifications;
+  const unreadCount = effectiveNotifications.filter((item) => Boolean(item?.unread)).length;
+
+  useEffect(() => {
+    if (!user?.department_id) return undefined;
+    let active = true;
+    listAdminNotifications()
+      .then((res) => {
+        if (active && Array.isArray(res?.notifications)) {
+          setLiveNotifications(res.notifications);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.department_id, user?.administration_id]);
+
+  const handleSelectNotification = async (item) => {
+    const noteId = item?.notification_id || item?.id;
+    if (item?.unread && noteId) {
+      setLiveNotifications((prev) =>
+        prev.map((n) => (n.notification_id === noteId ? { ...n, unread: false, is_read: true } : n))
+      );
+      markAdminNotificationRead(noteId).catch(() => {});
+    }
+    if (item?.action_url) {
+      navigate(item.action_url);
+    } else {
+      navigate('/admin/inspections');
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    setLiveNotifications((prev) => prev.map((n) => ({ ...n, unread: false, is_read: true })));
+    markAllAdminNotificationsRead().catch(() => {});
+  };
 
   useEffect(() => {
     if (!openMenu) return undefined;
@@ -66,6 +112,8 @@ export default function DashboardHeader({
       </div>
 
       <div className="srams-header-actions" ref={actionsRef}>
+        <ThemeToggle variant="dashboard" />
+
         <div className="srams-header-action-wrap">
           <button
             type="button"
@@ -89,7 +137,9 @@ export default function DashboardHeader({
 
           <NotificationDropdown
             isOpen={openMenu === 'notifications'}
-            notifications={notifications}
+            notifications={effectiveNotifications}
+            onSelectNotification={handleSelectNotification}
+            onViewAll={handleMarkAllRead}
             onClose={() => setOpenMenu(null)}
           />
         </div>

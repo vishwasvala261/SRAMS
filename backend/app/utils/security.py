@@ -9,6 +9,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 # Unambiguous alphabet (no 0/O, 1/I/L) for human-readable Administration IDs.
 _ID_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
+# Unambiguous character pools for system-generated temporary engineer passwords.
+_TEMP_PW_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+_TEMP_PW_LOWER = "abcdefghijkmnopqrstuvwxyz"
+_TEMP_PW_DIGITS = "23456789"
+_TEMP_PW_SPECIAL = "@#$%&*!?"
+_TEMP_PW_ALL = _TEMP_PW_UPPER + _TEMP_PW_LOWER + _TEMP_PW_DIGITS + _TEMP_PW_SPECIAL
+
 # Precomputed dummy scrypt hash used when a Department ID does not exist so
 # failed login timing does not reveal whether a Department ID is registered.
 _DUMMY_PASSWORD_HASH = generate_password_hash(secrets.token_urlsafe(24), method="scrypt")
@@ -62,3 +69,23 @@ def generate_unique_administration_ids(count: int, taken: Set[str]) -> list:
         if candidate not in taken and candidate not in ids:
             ids.append(candidate)
     return ids
+
+
+def generate_temporary_password(length: int = 12) -> str:
+    """
+    Generate a cryptographically random temporary password containing uppercase,
+    lowercase, numeric, and special characters. Never derived from user attributes.
+    """
+    if length < 8:
+        raise ValueError("Temporary password length must be at least 8 characters.")
+
+    rng = secrets.SystemRandom()
+    chars = [
+        secrets.choice(_TEMP_PW_UPPER),
+        secrets.choice(_TEMP_PW_LOWER),
+        secrets.choice(_TEMP_PW_DIGITS),
+        secrets.choice(_TEMP_PW_SPECIAL),
+    ]
+    chars.extend(secrets.choice(_TEMP_PW_ALL) for _ in range(length - len(chars)))
+    rng.shuffle(chars)
+    return "".join(chars)

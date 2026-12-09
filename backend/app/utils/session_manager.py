@@ -13,6 +13,7 @@ from typing import Optional, Set
 from flask import current_app, g, jsonify, request, session
 
 SESSION_COOKIE_KEY = "sid"
+ENGINEER_SESSION_COOKIE_KEY = "esid"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -33,6 +34,25 @@ def establish_browser_session(raw_token: str) -> None:
 def clear_browser_session() -> None:
     session.clear()
     session.modified = True
+
+
+def read_engineer_session_token() -> Optional[str]:
+    token = session.get(ENGINEER_SESSION_COOKIE_KEY)
+    return token if isinstance(token, str) and token else None
+
+
+def establish_engineer_session(raw_token: str) -> None:
+    """Store engineer session token in its dedicated key without disturbing admin sessions."""
+    session[ENGINEER_SESSION_COOKIE_KEY] = raw_token
+    session.permanent = True
+    session.modified = True
+
+
+def clear_engineer_session() -> None:
+    """Remove only the engineer session key so concurrent admin sessions remain intact."""
+    if ENGINEER_SESSION_COOKIE_KEY in session:
+        session.pop(ENGINEER_SESSION_COOKIE_KEY, None)
+        session.modified = True
 
 
 def is_valid_csrf_request(expected_csrf_token: str, allowed_origins: Set[str]) -> bool:
@@ -99,6 +119,45 @@ def require_admin_auth(view_func):
                 )
 
         g.admin_auth = auth_ctx
+        return view_func(*args, **kwargs)
+
+    return wrapped
+
+
+def require_engineer_auth(view_func):
+    """
+    Decorator protecting backend Civil Engineer endpoints.
+    Verifies the active server-side engineer session against MySQL and enforces CSRF on writes.
+    """
+
+    @functools.wraps(view_func)
+    def wrapped(*args, **kwargs):
+        from ..services.engineer_auth_service import EngineerAuthError
+
+        raw_token = read_engineer_session_token()
+        if not raw_token:
+            clear_engineer_session()
+            return _unauthorized_json()
+
+        srams_ext = current_app.extensions["srams"]
+        eng_auth_service = srams_ext["engineer_auth"]
+        config = srams_ext["config"]
+
+        try:
+            auth_ctx = eng_auth_service.verify_session(raw_token)
+        except EngineerAuthError as exc:
+            clear_engineer_session()
+            return _unauthorized_json(exc.message, exc.code, exc.status)
+
+        if request.method in MUTATING_METHODS:
+            if not is_valid_csrf_request(auth_ctx["csrf_token"], config.allowed_origins):
+                return _unauthorized_json(
+                    "Invalid or missing security token. Please refresh and try again.",
+                    code="CSRF_INVALID",
+                    status=403,
+                )
+
+        g.engineer_auth = auth_ctx
         return view_func(*args, **kwargs)
 
     return wrapped

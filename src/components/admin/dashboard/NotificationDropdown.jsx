@@ -88,7 +88,7 @@ export default function NotificationDropdown({
           type="button"
           className="srams-dropdown-view-all"
           onClick={handleViewAll}
-          disabled={notifications.length === 0}
+          disabled={notifications.length === 0 && typeof onViewAll !== 'function'}
         >
           View All
         </button>
