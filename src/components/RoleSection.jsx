@@ -59,52 +59,53 @@ export default function RoleSection({ selectedRole, onSelectRole }) {
           </p>
         </div>
 
-        <div className="role-grid">
+        <div className="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4 justify-content-center">
           {USER_ROLES.map((role) => {
             const isSelected = selectedRole === role.id;
             const isAdmin = role.id === 'admin';
 
             return (
-              <article
-                key={role.id}
-                className={`role-card ${isSelected ? 'is-selected' : ''}`}
-                aria-current={isSelected ? 'true' : undefined}
-              >
-                <div className="role-card-top">
-                  <div className="role-icon-box">
-                    <RoleIcon role={role.id} />
+              <div key={role.id} className="col d-flex">
+                <article
+                  className={`role-card w-100 h-100 ${isSelected ? 'is-selected' : ''}`}
+                  aria-current={isSelected ? 'true' : undefined}
+                >
+                  <div className="role-card-top">
+                    <div className="role-icon-box">
+                      <RoleIcon role={role.id} />
+                    </div>
+                    <span className="role-code">{role.code}</span>
                   </div>
-                  <span className="role-code">{role.code}</span>
-                </div>
 
-                <h3 className="role-title">{role.title}</h3>
-                <p className="role-description">{role.description}</p>
+                  <h3 className="role-title">{role.title}</h3>
+                  <p className="role-description">{role.description}</p>
 
-                <ul className="role-list">
-                  {role.responsibilities.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
+                  <ul className="role-list">
+                    {role.responsibilities.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
 
-                {isAdmin ? (
-                  <div className="role-card-actions">
-                    <RouteLink to="/admin/login" className="btn btn-primary role-btn">
-                      Login as Administration
-                    </RouteLink>
-                    <RouteLink to="/admin/register" className="btn btn-outline role-btn">
-                      Register Department
-                    </RouteLink>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className={`btn role-btn ${isSelected ? 'btn-teal' : 'btn-primary'}`}
-                    onClick={() => onSelectRole(role)}
-                  >
-                    {isSelected ? `Selected: ${role.shortLabel}` : `Login as ${role.shortLabel}`}
-                  </button>
-                )}
-              </article>
+                  {isAdmin ? (
+                    <div className="role-card-actions mt-auto">
+                      <RouteLink to="/admin/login" className="btn btn-primary role-btn">
+                        Login as Administration
+                      </RouteLink>
+                      <RouteLink to="/admin/register" className="btn btn-outline role-btn">
+                        Register Department
+                      </RouteLink>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn role-btn mt-auto ${isSelected ? 'btn-teal' : 'btn-primary'}`}
+                      onClick={() => onSelectRole(role)}
+                    >
+                      {isSelected ? `Selected: ${role.shortLabel}` : `Login as ${role.shortLabel}`}
+                    </button>
+                  )}
+                </article>
+              </div>
             );
           })}
         </div>

@@ -1,0 +1,1343 @@
+/* ==========================================================================
+   Phase 2 - Level 1: Administration Dashboard Skeleton Layout & Components
+   Palette: Deep Navy (#0F2942), Muted Teal (#2A7B76), Off-White (#F5F7F9),
+            Dark Charcoal (#1E252B)
+   ========================================================================== */
+
+.srams-dashboard-shell {
+  min-height: 100vh;
+  display: flex;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  position: relative;
+  overflow-x: clip;
+}
+
+/* --------------------------------------------------------------------------
+   1. Collapsible Left Sidebar
+   -------------------------------------------------------------------------- */
+
+.srams-sidebar {
+  width: 268px;
+  flex-shrink: 0;
+  background-color: var(--navy-800);
+  color: #e6eef5;
+  border-right: 1px solid var(--navy-900);
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  z-index: 120;
+  transition: width 0.2s ease;
+}
+
+.srams-sidebar.is-collapsed {
+  width: 72px;
+}
+
+.srams-sidebar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 1rem 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  min-height: 68px;
+}
+
+.srams-sidebar.is-collapsed .srams-sidebar-top {
+  flex-direction: column;
+  justify-content: center;
+  padding: 0.85rem 0.5rem;
+  gap: 0.55rem;
+}
+
+.srams-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.srams-sidebar-logo {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+}
+
+.srams-sidebar-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.srams-sidebar-brand-name {
+  font-size: 1.08rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+}
+
+.srams-sidebar-brand-desc {
+  font-size: 0.71rem;
+  font-weight: 500;
+  color: #a9bfd3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.srams-sidebar-collapse-btn,
+.srams-sidebar-close-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.05);
+  color: #d7e3ee;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.srams-sidebar-collapse-btn:hover,
+.srams-sidebar-close-btn:hover {
+  background-color: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.srams-sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 0.9rem 0.75rem;
+}
+
+.srams-sidebar.is-collapsed .srams-sidebar-scroll {
+  padding: 0.85rem 0.5rem;
+  align-items: center;
+}
+
+/* Department Information Section */
+.srams-dept-info {
+  background-color: var(--navy-900);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-left: 3px solid var(--teal-600);
+  border-radius: var(--radius-sm);
+  padding: 0.8rem 0.85rem;
+}
+
+.srams-dept-info.is-collapsed {
+  border-left-width: 1px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.srams-dept-collapsed-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background-color: var(--navy-900);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #93cec9;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.srams-dept-header {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  margin-bottom: 0.35rem;
+}
+
+.srams-dept-icon {
+  color: #8ccbc6;
+  display: inline-flex;
+  align-items: center;
+}
+
+.srams-dept-kicker {
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #8ccbc6;
+}
+
+.srams-dept-name {
+  margin: 0 0 0.45rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #ffffff;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.srams-dept-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-top: 0.42rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.srams-dept-id {
+  font-family: 'IBM Plex Mono', 'Consolas', 'Courier New', monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #c7d9e8;
+}
+
+.srams-dept-location {
+  font-size: 0.76rem;
+  color: #9eb4c8;
+  line-height: 1.3;
+}
+
+/* Navigation Menu */
+.srams-sidebar-nav {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.srams-nav-section-label {
+  display: block;
+  padding: 0 0.55rem 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8da5bc;
+}
+
+.srams-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.srams-nav-item {
+  width: 100%;
+}
+
+.srams-nav-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.72rem;
+  padding: 0.64rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cddbe8;
+  font-family: inherit;
+  font-size: 0.885rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.srams-sidebar.is-collapsed .srams-nav-button {
+  justify-content: center;
+  padding: 0.65rem 0;
+  width: 44px;
+  margin: 0 auto;
+}
+
+.srams-nav-button:hover {
+  background-color: var(--navy-700);
+  color: #ffffff;
+}
+
+.srams-nav-button.is-active {
+  background-color: var(--teal-600);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.srams-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.srams-nav-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sidebar Bottom Section */
+.srams-sidebar-bottom {
+  padding: 0.75rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(11, 31, 51, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.srams-sidebar.is-collapsed .srams-sidebar-bottom {
+  padding: 0.65rem 0.5rem;
+  align-items: center;
+}
+
+.srams-sidebar-account-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: rgba(255, 255, 255, 0.04);
+  color: #ffffff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.srams-sidebar-account-btn:hover {
+  background-color: var(--navy-700);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.srams-sidebar.is-collapsed .srams-sidebar-account-btn {
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+}
+
+.srams-sidebar-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background-color: var(--teal-600);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.srams-sidebar-account-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.srams-sidebar-account-name {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.srams-sidebar-account-role {
+  font-size: 0.72rem;
+  color: #a7bdd1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.srams-sidebar-settings-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.52rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: #bfd0e0;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.srams-sidebar-settings-btn:hover {
+  background-color: var(--navy-700);
+  color: #ffffff;
+}
+
+.srams-sidebar.is-collapsed .srams-sidebar-settings-btn {
+  width: 44px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+}
+
+.srams-sidebar-backdrop {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   2. Main Column & Dashboard Header
+   -------------------------------------------------------------------------- */
+
+.srams-dashboard-main-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.srams-dashboard-header {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 1rem 1.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+}
+
+.srams-header-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.srams-mobile-menu-trigger {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  margin-top: 0.1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--navy-800);
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.srams-mobile-menu-trigger:hover {
+  background-color: var(--navy-100);
+  border-color: var(--navy-800);
+}
+
+.srams-header-titles {
+  min-width: 0;
+}
+
+.srams-dashboard-title {
+  margin: 0;
+  font-size: clamp(1.12rem, 1.65vw, 1.38rem);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--navy-900);
+  letter-spacing: -0.01em;
+}
+
+.srams-dashboard-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.srams-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.srams-header-action-wrap {
+  position: relative;
+}
+
+.srams-header-icon-btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--navy-800);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.srams-header-icon-btn:hover,
+.srams-header-icon-btn.is-active {
+  background-color: var(--navy-100);
+  border-color: var(--navy-800);
+}
+
+.srams-header-profile-btn {
+  background-color: var(--navy-800);
+  border-color: var(--navy-800);
+  color: #ffffff;
+}
+
+.srams-header-profile-btn:hover,
+.srams-header-profile-btn.is-active {
+  background-color: var(--navy-700);
+  border-color: var(--navy-700);
+  color: #ffffff;
+}
+
+.srams-bell-unread-indicator {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--teal-600);
+  border: 1.5px solid var(--bg-surface);
+}
+
+/* Header Dropdowns (Notifications & Administrator Profile) */
+.srams-header-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 220;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.srams-notification-dropdown {
+  width: 310px;
+}
+
+.srams-profile-dropdown {
+  width: 256px;
+}
+
+.srams-dropdown-header {
+  padding: 0.75rem 1rem;
+  background-color: var(--bg-page);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.srams-dropdown-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+.srams-unread-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.12rem 0.48rem;
+  border-radius: 4px;
+  background-color: var(--teal-100);
+  color: var(--teal-700);
+}
+
+.srams-notification-list-wrap {
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.srams-notification-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.srams-notification-item + .srams-notification-item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.srams-notification-btn {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem 1rem;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.srams-notification-btn:hover {
+  background-color: var(--bg-page);
+}
+
+.srams-notification-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 0.35rem;
+  flex-shrink: 0;
+  background-color: transparent;
+}
+
+.srams-notification-dot.is-visible {
+  background-color: var(--teal-600);
+}
+
+.srams-notification-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.srams-notification-item-title {
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.srams-notification-item-text {
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+}
+
+.srams-notification-item-time {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.srams-notification-empty {
+  padding: 1.5rem 1.15rem;
+  text-align: center;
+}
+
+.srams-notification-empty-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.55rem;
+}
+
+.srams-notification-empty-title {
+  margin: 0 0 0.2rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--navy-900);
+}
+
+.srams-notification-empty-sub {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.srams-dropdown-footer {
+  padding: 0.6rem 1rem;
+  background-color: var(--bg-page);
+  border-top: 1px solid var(--border-subtle);
+  text-align: center;
+}
+
+.srams-dropdown-view-all {
+  background: none;
+  border: none;
+  padding: 0.15rem 0.5rem;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--teal-700);
+  cursor: pointer;
+}
+
+.srams-dropdown-view-all:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.srams-dropdown-view-all:disabled {
+  color: var(--text-muted);
+  cursor: default;
+  opacity: 0.75;
+}
+
+/* Administrator Profile Dropdown */
+.srams-profile-summary {
+  padding: 0.9rem 1rem;
+  background-color: var(--bg-page);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.srams-profile-summary-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background-color: var(--navy-800);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.srams-profile-summary-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.srams-profile-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--navy-900);
+  word-break: break-word;
+}
+
+.srams-profile-role {
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--teal-700);
+  margin-top: 0.1rem;
+}
+
+.srams-profile-id {
+  font-family: 'IBM Plex Mono', 'Consolas', 'Courier New', monospace;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 0.18rem;
+}
+
+.srams-profile-menu-group {
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.srams-profile-menu-footer {
+  padding: 0.35rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.srams-profile-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.7rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.srams-profile-menu-item:hover:not(:disabled) {
+  background-color: var(--bg-page);
+  color: var(--navy-900);
+}
+
+.srams-profile-menu-item.is-logout {
+  color: #912018;
+  font-weight: 600;
+}
+
+.srams-profile-menu-item.is-logout:hover:not(:disabled) {
+  background-color: #fef3f2;
+  color: #7a1a13;
+}
+
+.srams-profile-menu-item:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* --------------------------------------------------------------------------
+   3. Main Dashboard Content Area
+   -------------------------------------------------------------------------- */
+
+.srams-dashboard-content {
+  flex: 1;
+  padding: 1.5rem 1.75rem 2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+  min-width: 0;
+}
+
+/* Two-Column Primary Workspace: 65% Map / 35% Repair Priority with Aligned Heights */
+.srams-primary-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+  gap: 1.25rem;
+  height: clamp(430px, 56vh, 520px);
+  min-width: 0;
+}
+
+.srams-workspace-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.srams-workspace-header {
+  padding: 0.9rem 1.15rem;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.srams-workspace-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--navy-900);
+  letter-spacing: -0.005em;
+}
+
+/* Left Column: Road Condition Map Workspace */
+.srams-map-canvas-slot {
+  flex: 1;
+  min-height: 0;
+  margin: 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-page);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.srams-map-empty-state {
+  max-width: 360px;
+  padding: 1.5rem;
+  text-align: center;
+}
+
+.srams-map-empty-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--navy-700);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.75rem;
+}
+
+.srams-map-empty-title {
+  margin: 0 0 0.3rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--navy-900);
+}
+
+.srams-map-empty-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+/* Right Column: Repair Priority Table Workspace */
+.srams-priority-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+}
+
+.srams-priority-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.84rem;
+  table-layout: fixed;
+}
+
+.srams-priority-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--bg-page);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.68rem 0.85rem;
+  font-size: 0.73rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.srams-priority-table tbody td {
+  padding: 0.72rem 0.85rem;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  vertical-align: middle;
+  word-break: break-word;
+}
+
+.srams-priority-table tbody tr.is-selectable {
+  cursor: pointer;
+}
+
+.srams-priority-table tbody tr.is-selectable:hover td {
+  background-color: var(--bg-page);
+}
+
+.srams-priority-table .col-road-name {
+  width: 44%;
+}
+
+.srams-priority-table .col-road-priority {
+  width: 28%;
+}
+
+.srams-priority-table .col-road-condition {
+  width: 28%;
+}
+
+/* Colored Priority Badges (colors supplied via centralized priorityConfig CSS variables) */
+.srams-priority-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.22rem 0.64rem;
+  border-radius: 999px;
+  background-color: var(--priority-bg, var(--bg-alt));
+  color: var(--priority-fg, var(--text-primary));
+  border: 1px solid var(--priority-border, var(--border-subtle));
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.srams-priority-badge.is-neutral {
+  background-color: var(--bg-alt);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
+.srams-priority-empty-row td {
+  border-bottom: none;
+  padding: 2.25rem 1.15rem;
+}
+
+.srams-priority-empty-state {
+  text-align: center;
+  max-width: 260px;
+  margin: 0 auto;
+}
+
+.srams-priority-empty-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--navy-900);
+}
+
+.srams-priority-empty-desc {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+/* --------------------------------------------------------------------------
+   4. Priority and Urgency Summary (4 Equal-Width Classification Cards)
+   -------------------------------------------------------------------------- */
+
+.srams-summary-section {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.srams-summary-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.srams-summary-section-title {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--navy-900);
+  letter-spacing: -0.005em;
+}
+
+.srams-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.srams-summary-card {
+  background-color: var(--priority-bg);
+  color: var(--priority-fg);
+  border: 1px solid var(--priority-border);
+  border-left: 4px solid var(--priority-fg);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: 1.15rem 1.3rem;
+  min-height: 106px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+}
+
+.srams-summary-card-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.srams-summary-priority-name {
+  margin: 0;
+  font-size: clamp(1.2rem, 1.45vw, 1.4rem);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--priority-fg);
+  letter-spacing: -0.01em;
+}
+
+.srams-summary-priority-count {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--priority-fg);
+}
+
+.srams-summary-card-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  text-align: right;
+  gap: 0.22rem;
+  flex-shrink: 0;
+}
+
+.srams-summary-urgency-label {
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  line-height: 1.1;
+  color: var(--priority-fg);
+  opacity: 0.84;
+}
+
+.srams-summary-urgency-value {
+  font-size: 0.94rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--priority-fg);
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   5. Road Detail Drawer (Right-Side Structural Slide-In Preparation)
+   -------------------------------------------------------------------------- */
+
+.srams-detail-drawer-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  pointer-events: none;
+}
+
+.srams-detail-drawer-layer.is-open {
+  pointer-events: auto;
+}
+
+.srams-detail-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 41, 66, 0.28);
+}
+
+.srams-detail-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(420px, 100vw);
+  background-color: var(--bg-surface);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(100%);
+  transition: transform 0.22s ease;
+}
+
+.srams-detail-drawer.is-open {
+  transform: translateX(0);
+}
+
+.srams-detail-drawer-header {
+  padding: 1rem 1.25rem;
+  background-color: var(--bg-page);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.srams-detail-drawer-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+.srams-detail-drawer-close {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.srams-detail-drawer-close:hover {
+  background-color: var(--navy-100);
+  border-color: var(--navy-800);
+  color: var(--navy-900);
+}
+
+.srams-detail-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.25rem;
+}
+
+.srams-detail-drawer-empty {
+  padding: 1.25rem;
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+}
+
+.srams-detail-drawer-empty p {
+  margin: 0;
+}
+
+/* --------------------------------------------------------------------------
+   6. Responsive Breakpoints: Tablet & Mobile
+   -------------------------------------------------------------------------- */
+
+/* Tablet (768px - 1099px): Collapsible sidebar, adjusted proportions, 2x2 cards */
+@media (max-width: 1099.98px) {
+  .srams-sidebar {
+    width: 240px;
+  }
+
+  .srams-dashboard-header {
+    padding: 0.95rem 1.25rem;
+  }
+
+  .srams-dashboard-content {
+    padding: 1.25rem;
+  }
+
+  .srams-primary-workspace-grid {
+    grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+    gap: 1rem;
+    height: 430px;
+  }
+
+  .srams-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+}
+
+/* Narrow Tablet (768px - 899px) when sidebar is expanded: stack primary section cleanly
+   if horizontal room gets tight, or keep readable columns */
+@media (min-width: 768px) and (max-width: 899.98px) {
+  .srams-sidebar.is-expanded ~ .srams-dashboard-main-column .srams-primary-workspace-grid {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .srams-sidebar.is-expanded ~ .srams-dashboard-main-column .srams-map-workspace {
+    height: 360px;
+  }
+
+  .srams-sidebar.is-expanded ~ .srams-dashboard-main-column .srams-priority-panel {
+    max-height: 320px;
+  }
+}
+
+/* Mobile (< 768px): Sidebar becomes overlay drawer, workspaces stack vertically */
+@media (max-width: 767.98px) {
+  .srams-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 1040;
+    background-color: rgba(11, 31, 51, 0.5);
+  }
+
+  .srams-sidebar,
+  .srams-sidebar.is-collapsed {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(284px, 85vw);
+    height: 100vh;
+    z-index: 1050;
+    transform: translateX(-100%);
+    transition: transform 0.22s ease;
+  }
+
+  .srams-sidebar.is-mobile-open {
+    transform: translateX(0);
+  }
+
+  .srams-dashboard-header {
+    padding: 0.85rem 1rem;
+    align-items: flex-start;
+  }
+
+  .srams-dashboard-title {
+    font-size: 1.05rem;
+  }
+
+  .srams-dashboard-subtitle {
+    font-size: 0.8rem;
+  }
+
+  .srams-dashboard-content {
+    padding: 1rem 1rem 1.5rem;
+    gap: 1rem;
+  }
+
+  .srams-primary-workspace-grid {
+    grid-template-columns: 1fr;
+    height: auto;
+    gap: 1rem;
+  }
+
+  .srams-map-workspace {
+    height: 320px;
+  }
+
+  .srams-priority-panel {
+    min-height: 240px;
+    max-height: 340px;
+  }
+
+  .srams-priority-table {
+    table-layout: auto;
+  }
+}
+
+/* Narrow Mobile (< 576px): Single-column summary cards & viewport-safe dropdowns */
+@media (max-width: 575.98px) {
+  .srams-summary-grid {
+    grid-template-columns: 1fr;
+    gap: 0.8rem;
+  }
+
+  .srams-header-action-wrap {
+    position: static;
+  }
+
+  .srams-header-dropdown {
+    right: 0;
+    width: min(300px, calc(100vw - 2rem));
+  }
+}

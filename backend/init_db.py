@@ -34,7 +34,7 @@ def ensure_mysql_database_and_tables(url=None) -> bool:
     if not re.fullmatch(r"[A-Za-z0-9_]{1,64}", db_name):
         raise ValueError("DB_NAME may contain only letters, digits and underscores.")
 
-    server_url: URL = url.set(database=None)
+    server_url: URL = url.set(database="")
     server_engine = create_engine(server_url)
     try:
         with server_engine.connect() as conn:
@@ -74,7 +74,7 @@ def main() -> int:
     db_name = getattr(url, "database", None) or "srams_db"
     print(
         f"Database '{db_name}' is ready "
-        "(tables: departments, administrators, department_id_counters)."
+        "(tables: departments, administrators, department_id_counters, admin_sessions)."
     )
     return 0
 

@@ -1,0 +1,168 @@
+/**
+ * Administration Authentication API Client.
+ *
+ * Uses HTTP-only server-side session cookies (`credentials: 'include'`).
+ * Never stores passwords, tokens, or user identity in localStorage or sessionStorage.
+ */
+
+const AUTH_BASE = '/api/auth';
+const REQUEST_TIMEOUT_MS = 15000;
+const GENERIC_LOGIN_ERROR = 'Unable to complete sign-in right now. Please try again shortly.';
+
+// Held strictly in JS module memory for CSRF header attachment on state-changing requests.
+let activeCsrfToken = '';
+let inflightMePromise = null;
+
+const LOGIN_FIELD_MAP = {
+  department_id: 'departmentId',
+  administration_id: 'administrationId',
+  password: 'password'
+};
+
+export class AuthApiError extends Error {
+  constructor(message, { status = 0, code = 'AUTH_ERROR', fieldErrors = {} } = {}) {
+    super(message);
+    this.name = 'AuthApiError';
+    this.status = status;
+    this.code = code;
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+export function getActiveCsrfToken() {
+  return activeCsrfToken;
+}
+
+function mapFieldErrors(fields = {}) {
+  const mapped = {};
+  Object.entries(fields).forEach(([key, msg]) => {
+    const target = LOGIN_FIELD_MAP[key];
+    if (target && typeof msg === 'string') {
+      mapped[target] = msg;
+    }
+  });
+  return mapped;
+}
+
+async function authFetch(url, options = {}) {
+  const controller = new AbortController();
+  const timerId = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    return await fetch(url, {
+      ...options,
+      credentials: 'include',
+      signal: controller.signal
+    });
+  } finally {
+    globalThis.clearTimeout(timerId);
+  }
+}
+
+export async function loginAdministrator({ departmentId, administrationId, password }) {
+  let response;
+  try {
+    response = await authFetch(`${AUTH_BASE}/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({
+        department_id: departmentId.trim().toUpperCase(),
+        administration_id: administrationId.trim().toUpperCase(),
+        password
+      })
+    });
+  } catch {
+    throw new AuthApiError(GENERIC_LOGIN_ERROR);
+  }
+
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+
+  if (!response.ok || !body?.authenticated || !body?.user) {
+    const message =
+      typeof body?.error?.message === 'string' && body.error.message
+        ? body.error.message
+        : GENERIC_LOGIN_ERROR;
+    throw new AuthApiError(message, {
+      status: response.status,
+      code: body?.error?.code || 'AUTH_FAILED',
+      fieldErrors: mapFieldErrors(body?.error?.fields)
+    });
+  }
+
+  activeCsrfToken = typeof body.csrf_token === 'string' ? body.csrf_token : '';
+  return {
+    user: body.user,
+    session: body.session || null
+  };
+}
+
+export async function fetchAuthenticatedAdmin() {
+  if (inflightMePromise) {
+    return inflightMePromise;
+  }
+
+  inflightMePromise = (async () => {
+    let response;
+    try {
+      response = await authFetch(`${AUTH_BASE}/me`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+    } catch {
+      return null;
+    }
+
+    if (!response.ok) {
+      activeCsrfToken = '';
+      return null;
+    }
+
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+
+    if (!body?.authenticated || !body?.user) {
+      activeCsrfToken = '';
+      return null;
+    }
+
+    activeCsrfToken = typeof body.csrf_token === 'string' ? body.csrf_token : '';
+    return {
+      user: body.user,
+      session: body.session || null
+    };
+  })();
+
+  try {
+    return await inflightMePromise;
+  } finally {
+    inflightMePromise = null;
+  }
+}
+
+export async function logoutAdministrator() {
+  const headers = { Accept: 'application/json' };
+  if (activeCsrfToken) {
+    headers['X-CSRF-Token'] = activeCsrfToken;
+  }
+
+  try {
+    await authFetch(`${AUTH_BASE}/logout`, {
+      method: 'POST',
+      headers
+    });
+  } finally {
+    activeCsrfToken = '';
+  }
+}

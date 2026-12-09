@@ -87,7 +87,7 @@ def database():
     db = Database(url)
     db.create_all()
     with db.engine.begin() as conn:  # wipe for isolation (test DB only)
-        for table in ("administrators", "departments", "department_id_counters"):
+        for table in ("admin_sessions", "administrators", "departments", "department_id_counters"):
             conn.execute(text(f"DELETE FROM {table}"))
     yield db
     db.engine.dispose()

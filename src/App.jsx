@@ -1,8 +1,12 @@
 import React from 'react';
 import { RouterProvider, useRouter, RouteLink } from './router.jsx';
+import { AuthProvider } from './context/AuthContext.jsx';
 import HomePage from './pages/HomePage.jsx';
 import DepartmentRegistration from './pages/admin/DepartmentRegistration.jsx';
 import AdminLogin from './pages/admin/AdminLogin.jsx';
+import AdminPortal from './pages/admin/AdminPortal.jsx';
+import AdminDashboard from './pages/admin/AdminDashboard.jsx';
+import ProtectedAdminRoute from './components/admin/ProtectedAdminRoute.jsx';
 import Navbar from './components/Navbar.jsx';
 
 function AppRoutes() {
@@ -18,6 +22,22 @@ function AppRoutes() {
 
   if (pathname === '/admin/login') {
     return <AdminLogin />;
+  }
+
+  if (pathname === '/admin/portal' || pathname === '/admin') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminPortal />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/dashboard') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminDashboard />
+      </ProtectedAdminRoute>
+    );
   }
 
   return (
@@ -52,7 +72,9 @@ function AppRoutes() {
 export default function App() {
   return (
     <RouterProvider>
-      <AppRoutes />
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
     </RouterProvider>
   );
 }

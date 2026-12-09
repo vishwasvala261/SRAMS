@@ -71,9 +71,9 @@ export default function CredentialDetails({
         </div>
       </div>
 
-      <div className="reg-form-grid">
+      <div className="row g-3 g-md-4">
         {/* Create Password */}
-        <div className="form-field">
+        <div className="col-12 col-md-6 form-field">
           <label htmlFor="reg-password" className="form-label">
             Create Password <span className="required-mark">*</span>
           </label>
@@ -109,7 +109,7 @@ export default function CredentialDetails({
         </div>
 
         {/* Confirm Password */}
-        <div className="form-field">
+        <div className="col-12 col-md-6 form-field">
           <label htmlFor="reg-confirm-password" className="form-label">
             Confirm Password <span className="required-mark">*</span>
           </label>
@@ -177,20 +177,20 @@ export default function CredentialDetails({
           ))}
         </div>
 
-        <ul className="strength-criteria">
-          <li className={strength.checks.minLength ? 'is-met' : ''}>
+        <ul className="row row-cols-1 row-cols-sm-2 g-2 list-unstyled mb-0 strength-criteria">
+          <li className={`col ${strength.checks.minLength ? 'is-met' : ''}`}>
             <AdminUiIcon name="check" size={14} />
             <span>At least 8 characters (required)</span>
           </li>
-          <li className={strength.checks.mixedCase ? 'is-met' : ''}>
+          <li className={`col ${strength.checks.mixedCase ? 'is-met' : ''}`}>
             <AdminUiIcon name="check" size={14} />
             <span>Uppercase &amp; lowercase letters</span>
           </li>
-          <li className={strength.checks.hasNumber ? 'is-met' : ''}>
+          <li className={`col ${strength.checks.hasNumber ? 'is-met' : ''}`}>
             <AdminUiIcon name="check" size={14} />
             <span>At least one number (0&ndash;9)</span>
           </li>
-          <li className={strength.checks.hasSymbol ? 'is-met' : ''}>
+          <li className={`col ${strength.checks.hasSymbol ? 'is-met' : ''}`}>
             <AdminUiIcon name="check" size={14} />
             <span>At least one special character</span>
           </li>
@@ -204,8 +204,8 @@ export default function CredentialDetails({
           <span>Verify department details prior to submission</span>
         </div>
 
-        <div className="review-columns">
-          <div className="review-block">
+        <div className="row g-0 review-columns">
+          <div className="col-12 col-md-6 review-block">
             <div className="review-block-head">
               <strong>Jurisdiction</strong>
               <button
@@ -233,7 +233,7 @@ export default function CredentialDetails({
             </dl>
           </div>
 
-          <div className="review-block">
+          <div className="col-12 col-md-6 review-block">
             <div className="review-block-head">
               <strong>Department Profile</strong>
               <button

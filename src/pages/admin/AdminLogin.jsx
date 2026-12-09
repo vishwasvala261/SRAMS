@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Navbar from '../../components/Navbar.jsx';
 import { AdminUiIcon, SramsLogoIcon } from '../../components/Icons.jsx';
-import { RouteLink } from '../../router.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { RouteLink, useRouter } from '../../router.jsx';
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9\-_/]{2,31}$/;
 
@@ -25,14 +26,15 @@ export function validateAdminLoginData(credentials) {
 
   if (!password) {
     errors.password = 'Password is required.';
-  } else if (password.length < 8) {
-    errors.password = 'Password must be at least 8 characters long.';
   }
 
   return errors;
 }
 
 export default function AdminLogin() {
+  const { isAuthenticated, login } = useAuth();
+  const { navigate } = useRouter();
+
   const [credentials, setCredentials] = useState({
     departmentId: '',
     administrationId: '',
@@ -42,6 +44,13 @@ export default function AdminLogin() {
   const [showPassword, setShowPassword] = useState(false);
   const [authAlert, setAuthAlert] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate('/admin/portal', { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   const handleChange = (field, value) => {
     setCredentials((prev) => ({
@@ -57,8 +66,12 @@ export default function AdminLogin() {
     }
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
+    if (submittingRef.current) {
+      return;
+    }
+
     const validationErrors = validateAdminLoginData(credentials);
     setErrors(validationErrors);
 
@@ -67,16 +80,27 @@ export default function AdminLogin() {
       return;
     }
 
-    // Keep authentication non-simulated until credential verification endpoint is connected.
+    submittingRef.current = true;
     setIsVerifying(true);
     setAuthAlert('');
 
-    window.setTimeout(() => {
-      setIsVerifying(false);
+    try {
+      await login(credentials);
+      setCredentials((prev) => ({ ...prev, password: '' }));
+      navigate('/admin/portal', { replace: true });
+    } catch (err) {
+      if (err.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
+        setErrors(err.fieldErrors);
+      }
+      // Preserve Department ID & Administration ID; clear only password on failed sign-in
+      setCredentials((prev) => ({ ...prev, password: '' }));
       setAuthAlert(
-        'Unable to verify the provided credentials at this time. Please check your Department ID, Administration ID, and password, or try again shortly.'
+        err.message || 'Invalid login credentials. Please check your details and try again.'
       );
-    }, 300);
+    } finally {
+      submittingRef.current = false;
+      setIsVerifying(false);
+    }
   };
 
   return (
@@ -120,8 +144,10 @@ export default function AdminLogin() {
         </section>
 
         <section className="admin-content-section">
-          <div className="container admin-login-container">
-            <div className="admin-login-card">
+          <div className="container">
+            <div className="row justify-content-center">
+              <div className="col-12 col-sm-11 col-md-8 col-lg-6 col-xl-5">
+                <div className="admin-login-card">
               <div className="admin-login-header">
                 <h2>Department Administrator Sign-In</h2>
                 <p>
@@ -228,8 +254,13 @@ export default function AdminLogin() {
                   type="submit"
                   className="btn btn-primary login-submit-btn"
                   disabled={isVerifying}
+                  aria-busy={isVerifying}
                 >
-                  <AdminUiIcon name="shield" size={17} />
+                  {isVerifying ? (
+                    <span className="inline-spinner inline-spinner-light" aria-hidden="true" />
+                  ) : (
+                    <AdminUiIcon name="shield" size={17} />
+                  )}
                   <span>{isVerifying ? 'Verifying Credentials...' : 'Login'}</span>
                 </button>
               </form>
@@ -239,6 +270,8 @@ export default function AdminLogin() {
                 <RouteLink to="/admin/register" className="admin-login-link">
                   Complete Department Registration &rarr;
                 </RouteLink>
+              </div>
+                </div>
               </div>
             </div>
           </div>
