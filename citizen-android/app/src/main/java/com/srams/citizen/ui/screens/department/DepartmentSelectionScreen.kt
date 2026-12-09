@@ -3,7 +3,6 @@ package com.srams.citizen.ui.screens.department
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,12 +20,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.srams.citizen.data.mock.SampleData
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.srams.citizen.di.AppContainer
 import com.srams.citizen.ui.components.EmptyState
 import com.srams.citizen.ui.components.ErrorState
 import com.srams.citizen.ui.components.LoadingState
@@ -41,26 +39,8 @@ fun DepartmentSelectionScreen(
     onBack: () -> Unit,
     initialState: ScreenDebugState = ScreenDebugState.CONTENT
 ) {
-    var uiState by rememberSaveable { mutableStateOf(initialState) }
-
-    // TODO(Stage 3 & 6): Replace SampleData lists with backend endpoints:
-    //  1. GET /api/locations/states
-    //  2. GET /api/locations/districts?state_id=
-    //  3. GET /api/locations/bodies?district_id=&type=&state_id=
-    //  4. GET /api/departments?governing_body_id= (active departments only)
-    var state by rememberSaveable { mutableStateOf(SampleData.states.first()) }
-    val districts = SampleData.districtsByState[state].orEmpty()
-    var district by rememberSaveable { mutableStateOf(districts.firstOrNull().orEmpty()) }
-    val corporations = SampleData.corporationsByDistrict[district].orEmpty()
-    var corporation by rememberSaveable { mutableStateOf(corporations.firstOrNull().orEmpty()) }
-    val activeDepartments = SampleData.departments.filter {
-        it.corporationName == corporation && it.isActive
-    }
-    var department by rememberSaveable {
-        mutableStateOf(
-            selectedDepartment.ifBlank { activeDepartments.firstOrNull()?.name.orEmpty() }
-        )
-    }
+    val viewModel: DepartmentViewModel = viewModel(factory = AppContainer.departmentViewModelFactory)
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -86,12 +66,12 @@ fun DepartmentSelectionScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            when (uiState) {
+            when (initialState) {
                 ScreenDebugState.LOADING -> LoadingState("Loading states and departments...")
-                ScreenDebugState.ERROR -> ErrorState(onRetry = { uiState = ScreenDebugState.CONTENT })
+                ScreenDebugState.ERROR -> ErrorState(onRetry = viewModel::retryStates)
                 ScreenDebugState.EMPTY -> EmptyState(
                     title = "No active departments",
-                    message = "There are no active road departments listed for this corporation yet."
+                    message = "There are no active road departments listed yet."
                 )
                 ScreenDebugState.CONTENT -> {
                     Text(
@@ -99,59 +79,50 @@ fun DepartmentSelectionScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    DepartmentDropdown(
+                    LocationDropdownField(
                         label = "State",
-                        selected = state,
-                        options = SampleData.states,
-                        onSelect = { nextState ->
-                            state = nextState
-                            val nextDistrict = SampleData.districtsByState[nextState]?.firstOrNull().orEmpty()
-                            district = nextDistrict
-                            val nextCorp = SampleData.corporationsByDistrict[nextDistrict]?.firstOrNull().orEmpty()
-                            corporation = nextCorp
-                            department = SampleData.departments
-                                .firstOrNull { it.corporationName == nextCorp && it.isActive }?.name.orEmpty()
-                        }
+                        placeholder = "Select state",
+                        selected = uiState.selectedState,
+                        fieldState = uiState.statesState,
+                        onSelect = viewModel::onStateSelected,
+                        onRetry = viewModel::retryStates
                     )
-                    DepartmentDropdown(
+                    LocationDropdownField(
                         label = "District",
-                        selected = district,
-                        options = districts,
-                        onSelect = { nextDistrict ->
-                            district = nextDistrict
-                            val nextCorp = SampleData.corporationsByDistrict[nextDistrict]?.firstOrNull().orEmpty()
-                            corporation = nextCorp
-                            department = SampleData.departments
-                                .firstOrNull { it.corporationName == nextCorp && it.isActive }?.name.orEmpty()
-                        }
+                        placeholder = "Select state first",
+                        selected = uiState.selectedDistrict,
+                        fieldState = uiState.districtsState,
+                        onSelect = viewModel::onDistrictSelected,
+                        onRetry = viewModel::retryDistricts
                     )
-                    DepartmentDropdown(
-                        label = "Corporation",
-                        selected = corporation,
-                        options = corporations,
-                        onSelect = { nextCorp ->
-                            corporation = nextCorp
-                            department = SampleData.departments
-                                .firstOrNull { it.corporationName == nextCorp && it.isActive }?.name.orEmpty()
-                        }
+                    LocationDropdownField(
+                        label = "Governing Body Type",
+                        placeholder = "Select body type",
+                        selected = uiState.selectedBodyType,
+                        fieldState = uiState.bodyTypesState,
+                        onSelect = viewModel::onBodyTypeSelected,
+                        onRetry = viewModel::retryBodyTypes
                     )
-                    DepartmentDropdown(
-                        label = "Department",
-                        selected = department,
-                        options = activeDepartments.map { it.name },
-                        onSelect = { department = it }
+                    LocationDropdownField(
+                        label = "Governing Body",
+                        placeholder = "Select district and body type first",
+                        selected = uiState.selectedBody,
+                        fieldState = uiState.bodiesState,
+                        onSelect = viewModel::onBodySelected,
+                        onRetry = viewModel::retryBodies
                     )
 
-                    if (activeDepartments.isEmpty()) {
+                    val deptState = uiState.departmentStepState
+                    if (deptState is DepartmentStepState.DepartmentsPending) {
                         Card(
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer
                             )
                         ) {
                             Text(
-                                text = "No active department exists for $corporation. Submission is blocked here.",
+                                text = deptState.message,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(16.dp)
                             )
                         }
@@ -159,8 +130,8 @@ fun DepartmentSelectionScreen(
 
                     PrimaryButton(
                         text = "Confirm & continue",
-                        enabled = department.isNotBlank() && activeDepartments.isNotEmpty(),
-                        onClick = { onConfirmDepartment(department) }
+                        enabled = uiState.canConfirm,
+                        onClick = { onConfirmDepartment(selectedDepartment) }
                     )
                 }
             }
