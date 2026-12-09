@@ -1,39 +1,42 @@
 package com.srams.citizen.ui.screens.report
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AddAPhoto
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.srams.citizen.data.mock.SampleData
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.srams.citizen.di.AppContainer
 import com.srams.citizen.ui.components.PrimaryButton
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,6 +46,44 @@ fun ReportPhotosScreen(
     onBack: () -> Unit,
     onNext: () -> Unit
 ) {
+    val context = LocalContext.current
+    val viewModel: ReportPhotosViewModel = viewModel(
+        factory = AppContainer.reportPhotosViewModelFactory(context)
+    )
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(uiState.photoPaths) {
+        draft.photos.clear()
+        draft.photos.addAll(uiState.photoPaths)
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        viewModel.onCameraResult(success, uri)
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val uri = viewModel.prepareCameraUri()
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            viewModel.onCameraPermissionDenied()
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 3)
+    ) { uris ->
+        viewModel.onGalleryUrisPicked(uris)
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -67,77 +108,47 @@ fun ReportPhotosScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Card(
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-            ) {
-                Text(
-                    text = "Tip: Stand 2 to 3 metres away and include the whole damaged area.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(16.dp)
+            PhotoTipCard()
+            Text(
+                text = "Selected photos (${uiState.photoPaths.size} / 3)",
+                style = MaterialTheme.typography.titleMedium
+            )
+            if (uiState.isProcessing) PhotoProcessingIndicator()
+            uiState.errorMessage?.let { PhotoErrorBanner(it) }
+
+            uiState.photoPaths.forEachIndexed { index, path ->
+                PhotoPreviewRow(
+                    label = "Photo ${index + 1}",
+                    filePath = path,
+                    onRemove = { viewModel.removePhoto(path) }
                 )
             }
 
-            Text(
-                text = "Selected photos (${draft.photos.size} / 3)",
-                style = MaterialTheme.typography.titleMedium
+            PhotoSourceButtons(
+                enabled = uiState.canAddMore,
+                onCameraClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        val uri = viewModel.prepareCameraUri()
+                        pendingCameraUri = uri
+                        cameraLauncher.launch(uri)
+                    } else {
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                },
+                onGalleryClick = {
+                    galleryLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
             )
 
-            draft.photos.forEachIndexed { index, label ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(56.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Image, contentDescription = null)
-                                }
-                            }
-                            Text(label, style = MaterialTheme.typography.bodyLarge)
-                        }
-                        IconButton(onClick = { draft.photos.removeAt(index) }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Remove photo")
-                        }
-                    }
-                }
-            }
-
-            if (draft.photos.size < 3) {
-                OutlinedButton(
-                    onClick = {
-                        val nextSample = SampleData.sampleReportPhotos.getOrElse(draft.photos.size) {
-                            "Sample Road Photo ${draft.photos.size + 1}"
-                        }
-                        draft.photos.add(nextSample)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.AddAPhoto, contentDescription = null)
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text("Add sample photo")
-                }
-            }
-
             Spacer(modifier = Modifier.height(8.dp))
-
             PrimaryButton(
                 text = "Continue to details",
-                enabled = draft.photos.isNotEmpty(),
+                enabled = uiState.photoPaths.isNotEmpty() && !uiState.isProcessing,
                 onClick = onNext
             )
         }

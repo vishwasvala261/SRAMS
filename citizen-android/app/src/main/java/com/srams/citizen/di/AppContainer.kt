@@ -1,11 +1,15 @@
 package com.srams.citizen.di
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.srams.citizen.BuildConfig
 import com.srams.citizen.data.api.LocationApi
+import com.srams.citizen.data.local.ReportDraftStore
 import com.srams.citizen.data.repo.LocationRepository
 import com.srams.citizen.ui.screens.department.DepartmentViewModel
+import com.srams.citizen.ui.screens.report.ReportPhotosViewModel
+import com.srams.citizen.util.ImageProcessor
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,7 +27,7 @@ object AppContainer {
 
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
     private val retrofit: Retrofit = Retrofit.Builder()
@@ -47,4 +51,16 @@ object AppContainer {
                 return DepartmentViewModel(locationRepository) as T
             }
         }
+
+    fun reportPhotosViewModelFactory(context: Context): ViewModelProvider.Factory {
+        val appContext = context.applicationContext
+        val draftStore = ReportDraftStore(appContext)
+        val processor = ImageProcessor(appContext)
+        return object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return ReportPhotosViewModel(draftStore, processor) as T
+            }
+        }
+    }
 }

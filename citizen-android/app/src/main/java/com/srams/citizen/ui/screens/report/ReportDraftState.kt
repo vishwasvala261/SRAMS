@@ -9,12 +9,11 @@ import com.srams.citizen.data.mock.ProblemType
 import com.srams.citizen.data.mock.SampleData
 
 /**
- * In-memory UI preview state for the Stage 2 report wizard.
- * Replaced by persistent DataStore drafts and ViewModel in Stage 5.
+ * In-memory UI state for the report wizard; photo paths are persisted in ReportDraftStore.
  */
 class ReportDraftState {
     var departmentName by mutableStateOf(SampleData.departments.first().name)
-    val photos = mutableStateListOf(SampleData.sampleReportPhotos.first())
+    val photos = mutableStateListOf<String>()
     var problemType by mutableStateOf<ProblemType?>(ProblemType.POTHOLE)
     var duration by mutableStateOf<ProblemDuration?>(ProblemDuration.ONE_TO_SEVEN_DAYS)
     var description by mutableStateOf("")
