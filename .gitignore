@@ -6,3 +6,4 @@ dist
 ca.pem
 __pycache__/
 *.pyc
+backend/.venv/
