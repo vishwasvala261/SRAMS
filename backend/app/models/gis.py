@@ -1,9 +1,11 @@
 """National GIS SQLAlchemy models (pan-India OSM hierarchy, segments, reports, privacy)."""
 
+import hashlib
 import os
+import re
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional
 
 from sqlalchemy import (
     BigInteger,
@@ -18,7 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..database import Base
 from .gis_types import GeometryColumn, register_mysql_spatial_index
@@ -116,10 +118,120 @@ class AdminRegion(Base):
     )
 
 
+def generate_road_code(
+    *,
+    source_system: Optional[str] = None,
+    external_road_id: Optional[str] = None,
+    road_id: Optional[str] = None,
+) -> str:
+    """Generate a unique, region-agnostic human-readable SRAMS parent road code."""
+    src = re.sub(r"[^A-Z0-9]+", "", (source_system or "RD").upper()) or "RD"
+    if external_road_id is not None and str(external_road_id).strip():
+        ext_raw = str(external_road_id).strip()
+        ext_clean = re.sub(r"[^A-Za-z0-9._-]+", "", ext_raw)
+        candidate = f"SRAMS-{src}-{ext_clean}"
+        if len(candidate) <= 64 and ext_clean:
+            return candidate
+        digest = hashlib.sha1(f"{src}:{ext_raw}".encode("utf-8")).hexdigest()[:16].upper()
+        return f"SRAMS-{src}-{digest}"
+    token = (road_id or _uuid()).replace("-", "")[:12].upper()
+    return f"SRAMS-{src}-{token}"
+
+
+def _default_road_code(context) -> str:
+    params = context.get_current_parameters() if context is not None else {}
+    return generate_road_code(
+        source_system=params.get("source_system") or "RD",
+        external_road_id=params.get("external_road_id"),
+        road_id=params.get("road_id"),
+    )
+
+
+class RoadCorridor(Base):
+    """Parent road entity (corridor / logical road) owning 0..N physical RoadSegments."""
+
+    __tablename__ = "road_corridors"
+    __table_args__ = (
+        UniqueConstraint("road_code", name="uq_road_corridors_road_code"),
+        UniqueConstraint("source_system", "external_road_id", name="uq_road_corridors_source_ext"),
+        Index("ix_road_corridors_road_name", "road_name"),
+        Index("ix_road_corridors_road_type", "road_type"),
+        Index("ix_road_corridors_region", "region_id"),
+        Index("ix_road_corridors_state", "state_region_id"),
+        Index("ix_road_corridors_district", "district_region_id"),
+        Index("ix_road_corridors_municipality", "municipality_region_id"),
+        Index("ix_road_corridors_active", "active"),
+        Index("ix_road_corridors_bbox", "min_lon", "max_lon", "min_lat", "max_lat"),
+        {**_mysql_table_opts(large_table=False), "mysql_collate": "utf8mb4_0900_ai_ci"},
+    )
+
+    road_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    road_code: Mapped[str] = mapped_column(String(64), nullable=False, default=_default_road_code)
+    road_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    road_name_mr: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    road_name_gu: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    region_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
+    country_region_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
+    state_region_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
+    district_region_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
+    subdistrict_region_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
+    municipality_region_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
+
+    source_system: Mapped[str] = mapped_column(String(32), nullable=False, default="osm")
+    external_road_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    road_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    geometry: Mapped[Optional[str]] = mapped_column(GeometryColumn("GEOMETRY", srid=4326), nullable=True)
+    min_lon: Mapped[Optional[float]] = mapped_column(Float(precision=53), nullable=True)
+    min_lat: Mapped[Optional[float]] = mapped_column(Float(precision=53), nullable=True)
+    max_lon: Mapped[Optional[float]] = mapped_column(Float(precision=53), nullable=True)
+    max_lat: Mapped[Optional[float]] = mapped_column(Float(precision=53), nullable=True)
+
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utc_now, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utc_now, server_default=func.now(), onupdate=_utc_now
+    )
+
+    segments: Mapped[List["RoadSegment"]] = relationship(
+        "RoadSegment",
+        back_populates="road",
+        foreign_keys="[RoadSegment.road_id]",
+    )
+
+
 class RoadSegment(Base):
     __tablename__ = "road_segments"
     __table_args__ = (
         UniqueConstraint("segment_key", name="uq_road_segments_segment_key"),
+        Index("ix_road_segments_road_id", "road_id"),
         Index("ix_road_segments_road_name", "road_name"),
         Index("ix_road_segments_highway", "highway"),
         Index("ix_road_segments_layer", "network_layer"),
@@ -135,6 +247,11 @@ class RoadSegment(Base):
     )
 
     segment_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    road_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("road_corridors.road_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
     segment_key: Mapped[str] = mapped_column(String(64), nullable=False)
     road_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     road_ref: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
@@ -198,6 +315,12 @@ class RoadSegment(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utc_now, server_default=func.now(), onupdate=_utc_now
+    )
+
+    road: Mapped[Optional["RoadCorridor"]] = relationship(
+        "RoadCorridor",
+        back_populates="segments",
+        foreign_keys=[road_id],
     )
 
 

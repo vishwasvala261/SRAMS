@@ -16,10 +16,12 @@ METADATA_TAG_KEYS: Tuple[str, ...] = (
     "name",
     "name:en",
     "name:mr",
+    "name:gu",
     "official_name",
     "alt_name",
     "alt_name:en",
     "alt_name:mr",
+    "alt_name:gu",
     "short_name",
     "loc_name",
     "old_name",
@@ -43,10 +45,12 @@ SEARCHABLE_TAG_KEYS: Tuple[str, ...] = (
     "name",
     "name:en",
     "name:mr",
+    "name:gu",
     "official_name",
     "alt_name",
     "alt_name:en",
     "alt_name:mr",
+    "alt_name:gu",
     "short_name",
     "loc_name",
     "old_name",
@@ -193,10 +197,12 @@ def build_way_metadata_fields(tags: Dict[str, str]) -> Optional[Dict[str, object
     name = _clip("name", 255)
     name_en = _clip("name:en", 255)
     name_mr = _clip("name:mr", 255)
+    name_gu = _clip("name:gu", 255)
     official_name = _clip("official_name", 255)
     alt_name = _clip("alt_name", 255)
     alt_name_en = _clip("alt_name:en", 255)
     alt_name_mr = _clip("alt_name:mr", 255)
+    alt_name_gu = _clip("alt_name:gu", 255)
     short_name = _clip("short_name", 255)
     loc_name = _clip("loc_name", 255)
     old_name = _clip("old_name", 255)
@@ -208,12 +214,25 @@ def build_way_metadata_fields(tags: Dict[str, str]) -> Optional[Dict[str, object
     normalized_refs = " ".join(ref_tokens)[:255] if ref_tokens else None
 
     raw_names = _dedupe_non_empty(
-        [name, name_en, name_mr, official_name, alt_name, alt_name_en, alt_name_mr, short_name, loc_name, old_name]
+        [
+            name,
+            name_en,
+            name_mr,
+            name_gu,
+            official_name,
+            alt_name,
+            alt_name_en,
+            alt_name_mr,
+            alt_name_gu,
+            short_name,
+            loc_name,
+            old_name,
+        ]
     )
     norm_alias_parts = _dedupe_non_empty(
         [normalize_text(n) for n in raw_names]
         + [normalize_text(r) for r in ref_tokens]
-        + [n for n in (name_mr, alt_name_mr) if n]
+        + [n for n in (name_mr, alt_name_mr, name_gu, alt_name_gu) if n]
     )
     normalized_aliases = " | ".join(norm_alias_parts) if norm_alias_parts else None
 

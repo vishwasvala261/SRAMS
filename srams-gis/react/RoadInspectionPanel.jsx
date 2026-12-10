@@ -197,6 +197,15 @@ export default function RoadInspectionPanel({
           </div>
 
           <dl className="gis-inspect-dl">
+            {(props.road_code || props.parent_road_name) && (
+              <div>
+                <dt>Parent Road</dt>
+                <dd>
+                  {props.parent_road_name || 'Unnamed Road'}
+                  {props.road_code ? ` (${props.road_code})` : ''}
+                </dd>
+              </div>
+            )}
             {(props.alt_name || props.official_name) && (
               <div>
                 <dt>Alternate / Official Name</dt>

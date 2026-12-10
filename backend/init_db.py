@@ -105,6 +105,34 @@ def apply_incremental_migrations(engine) -> None:
                         )
                     )
 
+        if "road_segments" in tables:
+            seg_cols = {c["name"] for c in insp.get_columns("road_segments")}
+            seg_idxs = {ix["name"] for ix in insp.get_indexes("road_segments")}
+            if "road_id" not in seg_cols:
+                col_spec = (
+                    "VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL AFTER `segment_id`"
+                    if dialect == "mysql"
+                    else "VARCHAR(36) NULL"
+                )
+                conn.execute(
+                    text(f"ALTER TABLE road_segments ADD COLUMN road_id {col_spec}")
+                )
+                logger.info("Added road_segments.road_id column")
+            if "ix_road_segments_road_id" not in seg_idxs:
+                conn.execute(
+                    text("CREATE INDEX ix_road_segments_road_id ON road_segments (road_id)")
+                )
+            if dialect == "mysql" and "road_corridors" in set(inspect(conn).get_table_names()):
+                seg_fks = {fk.get("name") for fk in insp.get_foreign_keys("road_segments")}
+                if "fk_road_segments_road_corridor" not in seg_fks:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE road_segments ADD CONSTRAINT fk_road_segments_road_corridor "
+                            "FOREIGN KEY (road_id) REFERENCES road_corridors (road_id) "
+                            "ON DELETE SET NULL ON UPDATE CASCADE"
+                        )
+                    )
+
 
 def ensure_mysql_database_and_tables(url=None, connect_args=None) -> bool:
     url = url or build_database_url()

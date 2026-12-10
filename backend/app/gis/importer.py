@@ -33,7 +33,8 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tupl
 import numpy as np
 import requests
 from shapely import STRtree, make_valid, prepare as shapely_prepare, wkt as shapely_wkt
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, MultiLineString, Point
+from shapely.ops import linemerge
 from sqlalchemy import func, inspect as sa_inspect, select, text
 
 from ..database import Database
@@ -41,10 +42,12 @@ from ..models.gis import (
     AdminRegion,
     GisImportBatch,
     GisSourceMapping,
+    RoadCorridor,
     RoadSegment,
     RoadSegmentRelationship,
     RoadSegmentSource,
     RoadWayMetadata,
+    generate_road_code,
 )
 from .search_normalizer import build_way_metadata_fields
 from .boundaries import (
@@ -766,6 +769,247 @@ class NationalOsmImporter:
         return result
 
     # ------------------------------------------------------------------ Partition DB Upsert
+    @staticmethod
+    def _extract_way_corridor_meta(
+        osm_way_id: int,
+        coords: Sequence[Tuple[float, float]],
+        tags: Dict[str, str],
+    ) -> Optional[Dict[str, object]]:
+        if len(coords) < 2:
+            return None
+        geom = LineString(coords)
+        if geom.is_empty:
+            return None
+        min_lon, min_lat, max_lon, max_lat = geom.bounds
+        road_name = (
+            tags.get("name")
+            or tags.get("name:en")
+            or tags.get("alt_name")
+            or tags.get("official_name")
+            or None
+        )
+        road_name = str(road_name).strip()[:255] if road_name else None
+        road_name_mr = str(tags["name:mr"]).strip()[:255] if tags.get("name:mr") else None
+        road_name_gu = str(tags["name:gu"]).strip()[:255] if tags.get("name:gu") else None
+        road_type = str(tags["highway"]).strip()[:64] if tags.get("highway") else None
+        return {
+            "osm_way_id": int(osm_way_id),
+            "geometry": geom.wkt,
+            "min_lon": float(min_lon),
+            "min_lat": float(min_lat),
+            "max_lon": float(max_lon),
+            "max_lat": float(max_lat),
+            "road_name": road_name,
+            "road_name_mr": road_name_mr,
+            "road_name_gu": road_name_gu,
+            "road_type": road_type,
+        }
+
+    def _upsert_parent_corridors(
+        self,
+        session,
+        chunk: List[SegmentedRoadRecord],
+        chunk_regions: Sequence[Dict[str, Optional[str]]],
+        way_geometries: Optional[Dict[int, Dict[str, object]]] = None,
+    ) -> Dict[int, RoadCorridor]:
+        """Resolve or create parent `RoadCorridor` rows keyed deterministically by OSM way ID."""
+        if not sa_inspect(session.get_bind()).has_table("road_corridors"):
+            return {}
+
+        grouped: Dict[int, Dict[str, object]] = {}
+        for rec, regions in zip(chunk, chunk_regions):
+            if rec.primary_osm_way_id is None or int(rec.primary_osm_way_id) <= 0:
+                continue
+            wid = int(rec.primary_osm_way_id)
+            entry = grouped.get(wid)
+            if entry is None:
+                raw_tags: Dict[str, str] = {}
+                if rec.raw_tags_json:
+                    try:
+                        parsed = json.loads(rec.raw_tags_json)
+                        if isinstance(parsed, dict):
+                            raw_tags = {str(k): str(v) for k, v in parsed.items()}
+                    except Exception:
+                        raw_tags = {}
+                wmeta = (way_geometries or {}).get(wid)
+                road_name_mr = (
+                    str(wmeta.get("road_name_mr"))[:255]
+                    if wmeta and wmeta.get("road_name_mr")
+                    else (str(raw_tags["name:mr"]).strip()[:255] if raw_tags.get("name:mr") else None)
+                )
+                road_name_gu = (
+                    str(wmeta.get("road_name_gu"))[:255]
+                    if wmeta and wmeta.get("road_name_gu")
+                    else (str(raw_tags["name:gu"]).strip()[:255] if raw_tags.get("name:gu") else None)
+                )
+                road_name = (
+                    wmeta.get("road_name")
+                    if wmeta and wmeta.get("road_name")
+                    else rec.road_name
+                )
+                road_type = (
+                    str(wmeta.get("road_type"))[:64]
+                    if wmeta and wmeta.get("road_type")
+                    else (str(rec.highway)[:64] if rec.highway else None)
+                )
+                entry = {
+                    "road_name": road_name,
+                    "road_name_mr": road_name_mr,
+                    "road_name_gu": road_name_gu,
+                    "road_type": road_type,
+                    "regions": dict(regions),
+                    "min_lon": float(wmeta["min_lon"]) if wmeta and wmeta.get("min_lon") is not None else float(rec.min_lon),
+                    "min_lat": float(wmeta["min_lat"]) if wmeta and wmeta.get("min_lat") is not None else float(rec.min_lat),
+                    "max_lon": float(wmeta["max_lon"]) if wmeta and wmeta.get("max_lon") is not None else float(rec.max_lon),
+                    "max_lat": float(wmeta["max_lat"]) if wmeta and wmeta.get("max_lat") is not None else float(rec.max_lat),
+                    "geometry": str(wmeta["geometry"]) if wmeta and wmeta.get("geometry") else None,
+                    "seg_wkts": [rec.wkt_geometry],
+                    "has_explicit_geom": bool(wmeta and wmeta.get("geometry")),
+                }
+                grouped[wid] = entry
+            else:
+                if not entry["has_explicit_geom"]:
+                    entry["min_lon"] = min(float(entry["min_lon"]), float(rec.min_lon))
+                    entry["min_lat"] = min(float(entry["min_lat"]), float(rec.min_lat))
+                    entry["max_lon"] = max(float(entry["max_lon"]), float(rec.max_lon))
+                    entry["max_lat"] = max(float(entry["max_lat"]), float(rec.max_lat))
+                    entry["seg_wkts"].append(rec.wkt_geometry)
+
+        if not grouped:
+            return {}
+
+        ext_ids = [str(wid) for wid in grouped.keys()]
+        existing_corridors = {
+            row.external_road_id: row
+            for row in session.execute(
+                select(RoadCorridor).where(
+                    RoadCorridor.source_system == "osm",
+                    RoadCorridor.external_road_id.in_(ext_ids),
+                )
+            ).scalars()
+            if row.external_road_id is not None
+        }
+
+        corridors_by_way: Dict[int, RoadCorridor] = {}
+        new_corridors: List[RoadCorridor] = []
+
+        for wid, info in grouped.items():
+            ext_id = str(wid)
+            geom_wkt = info["geometry"]
+            if geom_wkt is None and info["seg_wkts"]:
+                try:
+                    lines = []
+                    for w in info["seg_wkts"]:
+                        g = shapely_wkt.loads(w)
+                        if g.geom_type == "LineString":
+                            lines.append(g)
+                        elif g.geom_type == "MultiLineString":
+                            lines.extend(list(g.geoms))
+                    if len(lines) == 1:
+                        geom_wkt = lines[0].wkt
+                    elif len(lines) > 1:
+                        merged = linemerge(lines)
+                        geom_wkt = merged.wkt if not merged.is_empty else MultiLineString(lines).wkt
+                except Exception:
+                    geom_wkt = info["seg_wkts"][0]
+
+            r = info["regions"]
+            best_region_id = (
+                r.get("municipality_region_id")
+                or r.get("subdistrict_region_id")
+                or r.get("district_region_id")
+                or r.get("state_region_id")
+                or r.get("country_region_id")
+            )
+
+            existing = existing_corridors.get(ext_id)
+            if existing is not None:
+                existing.road_name = info["road_name"]
+                if info["road_name_mr"] is not None:
+                    existing.road_name_mr = info["road_name_mr"]
+                if info["road_name_gu"] is not None:
+                    existing.road_name_gu = info["road_name_gu"]
+                if info["road_type"] is not None:
+                    existing.road_type = info["road_type"]
+                if info["has_explicit_geom"] and geom_wkt:
+                    existing.geometry = geom_wkt
+                    existing.min_lon = float(info["min_lon"])
+                    existing.min_lat = float(info["min_lat"])
+                    existing.max_lon = float(info["max_lon"])
+                    existing.max_lat = float(info["max_lat"])
+                else:
+                    if existing.geometry is None and geom_wkt:
+                        existing.geometry = geom_wkt
+                    existing.min_lon = (
+                        min(float(existing.min_lon), float(info["min_lon"]))
+                        if existing.min_lon is not None
+                        else float(info["min_lon"])
+                    )
+                    existing.min_lat = (
+                        min(float(existing.min_lat), float(info["min_lat"]))
+                        if existing.min_lat is not None
+                        else float(info["min_lat"])
+                    )
+                    existing.max_lon = (
+                        max(float(existing.max_lon), float(info["max_lon"]))
+                        if existing.max_lon is not None
+                        else float(info["max_lon"])
+                    )
+                    existing.max_lat = (
+                        max(float(existing.max_lat), float(info["max_lat"]))
+                        if existing.max_lat is not None
+                        else float(info["max_lat"])
+                    )
+                if existing.region_id is None and best_region_id is not None:
+                    existing.region_id = best_region_id
+                for col in (
+                    "country_region_id",
+                    "state_region_id",
+                    "district_region_id",
+                    "subdistrict_region_id",
+                    "municipality_region_id",
+                ):
+                    if getattr(existing, col) is None and r.get(col) is not None:
+                        setattr(existing, col, r.get(col))
+                existing.active = True
+                corridors_by_way[wid] = existing
+                continue
+
+            corridor_id = str(uuid.uuid4())
+            corridor = RoadCorridor(
+                road_id=corridor_id,
+                road_code=generate_road_code(
+                    source_system="osm",
+                    external_road_id=ext_id,
+                    road_id=corridor_id,
+                ),
+                road_name=info["road_name"],
+                road_name_mr=info["road_name_mr"],
+                road_name_gu=info["road_name_gu"],
+                region_id=best_region_id,
+                country_region_id=r.get("country_region_id"),
+                state_region_id=r.get("state_region_id"),
+                district_region_id=r.get("district_region_id"),
+                subdistrict_region_id=r.get("subdistrict_region_id"),
+                municipality_region_id=r.get("municipality_region_id"),
+                source_system="osm",
+                external_road_id=ext_id,
+                road_type=info["road_type"],
+                geometry=geom_wkt,
+                min_lon=float(info["min_lon"]),
+                min_lat=float(info["min_lat"]),
+                max_lon=float(info["max_lon"]),
+                max_lat=float(info["max_lat"]),
+                active=True,
+            )
+            new_corridors.append(corridor)
+            corridors_by_way[wid] = corridor
+
+        if new_corridors:
+            session.add_all(new_corridors)
+            session.flush()
+        return corridors_by_way
+
     def _flush_segment_chunk(
         self,
         chunk: List[SegmentedRoadRecord],
@@ -773,14 +1017,24 @@ class NationalOsmImporter:
         tree: Optional[STRtree],
         meta: List[Dict[str, Optional[str]]],
         default_regions: Optional[Dict[str, Optional[str]]] = None,
+        way_geometries: Optional[Dict[int, Dict[str, object]]] = None,
     ) -> Tuple[int, int]:
         if not chunk:
             return 0, 0
         inserted = 0
         updated = 0
         keys = [s.segment_key for s in chunk]
+        chunk_regions = [
+            self._resolve_segment_regions(rec, tree, meta, default_regions) for rec in chunk
+        ]
         with self.db.session() as session:
             with session.begin():
+                corridors_by_way = self._upsert_parent_corridors(
+                    session,
+                    chunk,
+                    chunk_regions,
+                    way_geometries=way_geometries,
+                )
                 existing_map = {
                     seg.segment_key: seg
                     for seg in session.execute(
@@ -790,10 +1044,16 @@ class NationalOsmImporter:
                 new_segments: List[RoadSegment] = []
                 new_sources: List[RoadSegmentSource] = []
 
-                for rec in chunk:
-                    regions = self._resolve_segment_regions(rec, tree, meta, default_regions)
+                for rec, regions in zip(chunk, chunk_regions):
+                    corridor = (
+                        corridors_by_way.get(int(rec.primary_osm_way_id))
+                        if rec.primary_osm_way_id is not None and int(rec.primary_osm_way_id) > 0
+                        else None
+                    )
                     existing = existing_map.get(rec.segment_key)
                     if existing is not None:
+                        if corridor is not None and existing.road_id is None:
+                            existing.road_id = corridor.road_id
                         existing.road_name = rec.road_name
                         existing.road_ref = rec.road_ref
                         existing.osm_way_ids = rec.osm_way_ids_json
@@ -832,6 +1092,7 @@ class NationalOsmImporter:
                     new_segments.append(
                         RoadSegment(
                             segment_id=seg_id,
+                            road_id=corridor.road_id if corridor is not None else None,
                             segment_key=rec.segment_key,
                             road_name=rec.road_name,
                             road_ref=rec.road_ref,
@@ -939,6 +1200,7 @@ class NationalOsmImporter:
         inserted = 0
         updated = 0
         seg_buffer: List[SegmentedRoadRecord] = []
+        way_geometries: Dict[int, Dict[str, object]] = {}
 
         with open(ppath, "r", encoding="utf-8") as pfh:
             for line in pfh:
@@ -952,19 +1214,37 @@ class NationalOsmImporter:
                 )
                 junc_set = {int(j) for j in row.get("j", [])}
                 segs = segment_way(way, junc_set, max_segment_length_m=self.max_segment_length_m)
+                if segs:
+                    wmeta = self._extract_way_corridor_meta(way.osm_way_id, way.coords, way.tags)
+                    if wmeta is not None:
+                        way_geometries[way.osm_way_id] = wmeta
                 segments_count += len(segs)
                 seg_buffer.extend(segs)
                 if len(seg_buffer) >= self.db_batch_size:
-                    ins, upd = self._flush_segment_chunk(seg_buffer, batch_id, tree, meta)
+                    ins, upd = self._flush_segment_chunk(
+                        seg_buffer,
+                        batch_id,
+                        tree,
+                        meta,
+                        way_geometries=way_geometries,
+                    )
                     inserted += ins
                     updated += upd
                     seg_buffer.clear()
+                    way_geometries.clear()
 
         if seg_buffer:
-            ins, upd = self._flush_segment_chunk(seg_buffer, batch_id, tree, meta)
+            ins, upd = self._flush_segment_chunk(
+                seg_buffer,
+                batch_id,
+                tree,
+                meta,
+                way_geometries=way_geometries,
+            )
             inserted += ins
             updated += upd
             seg_buffer.clear()
+            way_geometries.clear()
 
         return {
             "ways": ways_count,
@@ -1590,13 +1870,52 @@ class NationalOsmImporter:
             clipped_parts, max_segment_length_m=self.max_segment_length_m
         )
 
+        way_geometries: Dict[int, Dict[str, object]] = {}
+        parts_by_way: Dict[int, List[ClippedRoadPart]] = defaultdict(list)
+        for part in clipped_parts:
+            if len(part.coords) >= 2:
+                parts_by_way[int(part.osm_way_id)].append(part)
+        for wid, wparts in parts_by_way.items():
+            lines = [LineString(p.coords) for p in wparts if len(p.coords) >= 2]
+            if not lines:
+                continue
+            merged_geom = lines[0] if len(lines) == 1 else linemerge(lines)
+            if merged_geom.is_empty:
+                merged_geom = MultiLineString(lines)
+            min_lon, min_lat, max_lon, max_lat = merged_geom.bounds
+            tags = wparts[0].tags
+            road_name = (
+                tags.get("name")
+                or tags.get("name:en")
+                or tags.get("alt_name")
+                or tags.get("official_name")
+                or None
+            )
+            way_geometries[wid] = {
+                "osm_way_id": wid,
+                "geometry": merged_geom.wkt,
+                "min_lon": float(min_lon),
+                "min_lat": float(min_lat),
+                "max_lon": float(max_lon),
+                "max_lat": float(max_lat),
+                "road_name": str(road_name).strip()[:255] if road_name else None,
+                "road_name_mr": str(tags["name:mr"]).strip()[:255] if tags.get("name:mr") else None,
+                "road_name_gu": str(tags["name:gu"]).strip()[:255] if tags.get("name:gu") else None,
+                "road_type": str(tags["highway"]).strip()[:64] if tags.get("highway") else None,
+            }
+
         tree, meta = self._load_region_spatial_index()
         inserted = 0
         updated = 0
         for i in range(0, len(segments), self.db_batch_size):
             chunk = segments[i : i + self.db_batch_size]
             ins, upd = self._flush_segment_chunk(
-                chunk, batch_id, tree, meta, default_regions=default_regions
+                chunk,
+                batch_id,
+                tree,
+                meta,
+                default_regions=default_regions,
+                way_geometries=way_geometries,
             )
             inserted += ins
             updated += upd

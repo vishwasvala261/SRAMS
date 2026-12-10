@@ -135,6 +135,54 @@ export function createGisClient({
     return parsed.data as T;
   }
 
+  async function fetchParentRoads(
+    {
+      q = '',
+      roadType = '',
+      bbox = null,
+      includeGeometry = false,
+      limit = 25,
+      offset = 0,
+    }: {
+      q?: string;
+      roadType?: string;
+      bbox?: string | number[] | null;
+      includeGeometry?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {},
+    options: GisRequestOptions = {}
+  ): Promise<Record<string, unknown>> {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (roadType) params.set('road_type', roadType);
+    if (bbox) params.set('bbox', Array.isArray(bbox) ? bbox.join(',') : bbox);
+    if (includeGeometry) params.set('include_geometry', '1');
+    if (limit) params.set('limit', String(limit));
+    if (offset) params.set('offset', String(offset));
+    const qs = params.toString();
+    return requestJson<Record<string, unknown>>(`/roads${qs ? `?${qs}` : ''}`, options);
+  }
+
+  async function fetchParentRoadDetail(
+    roadId: string,
+    options: GisRequestOptions = {}
+  ): Promise<Record<string, unknown>> {
+    return requestJson<Record<string, unknown>>(`/roads/${encodeURIComponent(roadId)}`, options);
+  }
+
+  async function fetchParentRoadSegments(
+    roadId: string,
+    { limit = 250, offset = 0 }: { limit?: number; offset?: number } = {},
+    options: GisRequestOptions = {}
+  ): Promise<Record<string, unknown>> {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return requestJson<Record<string, unknown>>(
+      `/roads/${encodeURIComponent(roadId)}/segments?${params.toString()}`,
+      options
+    );
+  }
+
   async function fetchRegions(
     {
       regionType = '',
@@ -580,6 +628,9 @@ export function createGisClient({
 
   return {
     baseUrl: apiBase,
+    fetchParentRoads,
+    fetchParentRoadDetail,
+    fetchParentRoadSegments,
     fetchRegions,
     fetchRegionDetail,
     fetchRegionChildren,

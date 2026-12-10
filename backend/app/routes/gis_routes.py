@@ -3,12 +3,14 @@
 from datetime import datetime, timezone
 import math
 import os
+import re
 from typing import Dict, List, Optional, Tuple
+import unicodedata
 
 from flask import Blueprint, Response, current_app, jsonify, request, send_file
 from shapely import wkt as shapely_wkt
 from shapely.geometry import box, mapping
-from sqlalchemy import case, func, inspect as sa_inspect, or_, select
+from sqlalchemy import and_, case, func, inspect as sa_inspect, or_, select
 from sqlalchemy.orm import defer
 
 from ..gis.assessment_service import (
@@ -43,6 +45,7 @@ from ..gis.national_overview import (
     get_cached_global_summary,
     invalidate_activation_cache,
 )
+from ..gis.search_normalizer import normalize_text, parse_query_intent
 from ..gis.search_service import invalidate_search_cache, search_roads
 from ..models import Department, Engineer
 from ..models.auth_roles import CivilEngineer, RoadMaintenanceAction
@@ -60,6 +63,7 @@ from ..models.gis import (
     GisSourceMapping,
     ImagePrivacyRecord,
     RoadAssessment,
+    RoadCorridor,
     RoadSegment,
     RoadSegmentSource,
     RoadWayMetadata,
@@ -144,7 +148,9 @@ def _segment_geojson_feature(seg: RoadSegment) -> Dict[str, object]:
         "id": seg.segment_id,
         "geometry": mapping(shapely_wkt.loads(seg.geometry)),
         "properties": {
+            "entity_type": "road_segment",
             "segment_id": seg.segment_id,
+            "road_id": seg.road_id,
             "segment_key": seg.segment_key,
             "road_name": seg.road_name,
             "road_ref": seg.road_ref,
@@ -316,9 +322,7 @@ def list_road_segments_bbox():
     principal = _resolve_staff_principal_from_request(optional=True)
     authorized_region_ids: Optional[List[str]] = None
     if principal is not None:
-        authorized_region_ids = [
-            str(r) for r in ((principal.get("gis_scope") or {}).get("authorized_region_ids") or []) if r
-        ]
+        authorized_region_ids = _extract_authorized_region_ids(principal)
         if region_id and region_id not in authorized_region_ids:
             return _err(403, "FORBIDDEN", "Requested region is outside your department's GIS jurisdiction.")
         if not authorized_region_ids:
@@ -401,17 +405,25 @@ def batch_road_segments():
     if not clean_ids:
         return _err(400, "SEGMENT_IDS_REQUIRED", "No valid segment IDs supplied.")
 
+    try:
+        principal = _resolve_staff_principal_from_request(optional=True)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    allowed_region_ids: Optional[List[str]] = None
+    if principal is not None:
+        allowed_region_ids = _extract_authorized_region_ids(principal)
+        if not allowed_region_ids:
+            return _ok({"type": "FeatureCollection", "features": [], "meta": {"count": 0, "limit": limit}})
+
     with db.session() as session:
-        rows = (
-            session.execute(
-                select(RoadSegment).where(
-                    RoadSegment.active.is_(True),
-                    RoadSegment.segment_id.in_(clean_ids),
-                )
-            )
-            .scalars()
-            .all()
+        stmt = select(RoadSegment).where(
+            RoadSegment.active.is_(True),
+            RoadSegment.segment_id.in_(clean_ids),
         )
+        if allowed_region_ids is not None:
+            stmt = stmt.where(_segment_in_authorized_or_inherited_region(allowed_region_ids))
+        rows = session.execute(stmt).scalars().all()
         features = [_segment_geojson_feature(seg) for seg in rows]
 
     return _ok(
@@ -470,7 +482,7 @@ def search_road_segments():
 
     with db.session() as session:
         if admin_principal is not None:
-            allowed_region_ids = admin_principal.get("authorized_region_ids") or []
+            allowed_region_ids = _extract_authorized_region_ids(admin_principal)
             if not allowed_region_ids:
                 return _ok(
                     {
@@ -523,16 +535,588 @@ def search_road_segments():
     return _ok(result)
 
 
+def _extract_authorized_region_ids(principal: Dict[str, object]) -> List[str]:
+    gis_scope = principal.get("gis_scope")
+    source = gis_scope if isinstance(gis_scope, dict) else principal
+    return [str(r) for r in (source.get("authorized_region_ids") or []) if r]
+
+
+def _corridor_region_filter(allowed_region_ids: List[str]):
+    return or_(
+        RoadCorridor.region_id.in_(allowed_region_ids),
+        RoadCorridor.country_region_id.in_(allowed_region_ids),
+        RoadCorridor.state_region_id.in_(allowed_region_ids),
+        RoadCorridor.district_region_id.in_(allowed_region_ids),
+        RoadCorridor.subdistrict_region_id.in_(allowed_region_ids),
+        RoadCorridor.municipality_region_id.in_(allowed_region_ids),
+    )
+
+
+def _segment_in_authorized_or_inherited_region(allowed_region_ids: List[str]):
+    return or_(
+        RoadSegment.country_region_id.in_(allowed_region_ids),
+        RoadSegment.state_region_id.in_(allowed_region_ids),
+        RoadSegment.district_region_id.in_(allowed_region_ids),
+        RoadSegment.subdistrict_region_id.in_(allowed_region_ids),
+        RoadSegment.municipality_region_id.in_(allowed_region_ids),
+        (
+            RoadSegment.country_region_id.is_(None)
+            & RoadSegment.state_region_id.is_(None)
+            & RoadSegment.district_region_id.is_(None)
+            & RoadSegment.subdistrict_region_id.is_(None)
+            & RoadSegment.municipality_region_id.is_(None)
+        ),
+    )
+
+
+def _corridor_in_authorized_regions(corridor: RoadCorridor, allowed_region_ids: List[str]) -> bool:
+    if not allowed_region_ids:
+        return False
+    allowed = set(allowed_region_ids)
+    return any(
+        rid in allowed
+        for rid in (
+            corridor.region_id,
+            corridor.country_region_id,
+            corridor.state_region_id,
+            corridor.district_region_id,
+            corridor.subdistrict_region_id,
+            corridor.municipality_region_id,
+        )
+        if rid
+    )
+
+
+def _empty_corridor_summary() -> Dict[str, object]:
+    return {
+        "segment_count": 0,
+        "total_length_m": 0.0,
+        "condition_summary": {"green": 0, "yellow": 0, "red": 0, "grey": 0},
+        "priority_summary": {"critical": 0, "high": 0, "medium": 0, "low": 0, "unassessed": 0},
+        "total_reports": 0,
+        "assessed_segment_count": 0,
+    }
+
+
+def _build_corridor_summary_map(
+    session,
+    road_ids: List[str],
+    allowed_region_ids: Optional[List[str]] = None,
+) -> Dict[str, Dict[str, object]]:
+    if not road_ids:
+        return {}
+    stmt = (
+        select(
+            RoadSegment.road_id,
+            func.count(),
+            func.coalesce(func.sum(RoadSegment.segment_length_m), 0.0),
+            func.coalesce(func.sum(case((RoadSegment.condition == "green", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.condition == "yellow", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.condition == "red", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.condition == "grey", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.maintenance_priority == "critical", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.maintenance_priority == "high", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.maintenance_priority == "medium", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.maintenance_priority == "low", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((RoadSegment.maintenance_priority == "unassessed", 1), else_=0)), 0),
+            func.coalesce(func.sum(RoadSegment.report_count), 0),
+            func.coalesce(
+                func.sum(case((RoadSegment.assessment_status != "unverified", 1), else_=0)), 0
+            ),
+        )
+        .where(
+            RoadSegment.road_id.in_(road_ids),
+            RoadSegment.active.is_(True),
+        )
+        .group_by(RoadSegment.road_id)
+    )
+    if allowed_region_ids is not None:
+        stmt = stmt.where(_segment_in_authorized_or_inherited_region(allowed_region_ids))
+
+    summaries: Dict[str, Dict[str, object]] = {rid: _empty_corridor_summary() for rid in road_ids}
+    for row in session.execute(stmt).all():
+        rid = row[0]
+        if not rid:
+            continue
+        summaries[str(rid)] = {
+            "segment_count": int(row[1] or 0),
+            "total_length_m": round(float(row[2] or 0.0), 2),
+            "condition_summary": {
+                "green": int(row[3] or 0),
+                "yellow": int(row[4] or 0),
+                "red": int(row[5] or 0),
+                "grey": int(row[6] or 0),
+            },
+            "priority_summary": {
+                "critical": int(row[7] or 0),
+                "high": int(row[8] or 0),
+                "medium": int(row[9] or 0),
+                "low": int(row[10] or 0),
+                "unassessed": int(row[11] or 0),
+            },
+            "total_reports": int(row[12] or 0),
+            "assessed_segment_count": int(row[13] or 0),
+        }
+    return summaries
+
+
+def _serialize_corridor(
+    corridor: RoadCorridor,
+    summary: Optional[Dict[str, object]] = None,
+    include_geometry: bool = False,
+) -> Dict[str, object]:
+    payload: Dict[str, object] = {
+        "entity_type": "parent_road",
+        "road_id": corridor.road_id,
+        "road_code": corridor.road_code,
+        "road_name": corridor.road_name,
+        "road_name_mr": corridor.road_name_mr,
+        "road_name_gu": corridor.road_name_gu,
+        "road_type": corridor.road_type,
+        "source_system": corridor.source_system,
+        "external_road_id": corridor.external_road_id,
+        "region_id": corridor.region_id,
+        "country_region_id": corridor.country_region_id,
+        "state_region_id": corridor.state_region_id,
+        "district_region_id": corridor.district_region_id,
+        "subdistrict_region_id": corridor.subdistrict_region_id,
+        "municipality_region_id": corridor.municipality_region_id,
+        "bbox": (
+            [corridor.min_lon, corridor.min_lat, corridor.max_lon, corridor.max_lat]
+            if None not in (corridor.min_lon, corridor.min_lat, corridor.max_lon, corridor.max_lat)
+            else None
+        ),
+        "active": bool(corridor.active),
+        "created_at": corridor.created_at.isoformat() if corridor.created_at else None,
+        "updated_at": corridor.updated_at.isoformat() if corridor.updated_at else None,
+        "summary": summary if summary is not None else _empty_corridor_summary(),
+    }
+    if include_geometry and corridor.geometry:
+        try:
+            payload["geometry"] = mapping(shapely_wkt.loads(corridor.geometry))
+        except Exception:
+            payload["geometry"] = None
+    return payload
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _clean_search_query(raw_q: str) -> str:
+    text_val = unicodedata.normalize("NFKC", str(raw_q or "")).strip()
+    return re.sub(r"\s+", " ", text_val)
+
+
+def _score_corridor_match(corridor: RoadCorridor, query_norm: str, query_raw: str) -> int:
+    if not query_norm:
+        return 0
+    code_norm = (corridor.road_code or "").strip().lower()
+    name_norm = normalize_text(corridor.road_name)
+    mr_norm = unicodedata.normalize("NFKC", (corridor.road_name_mr or "").strip()).lower()
+    gu_norm = unicodedata.normalize("NFKC", (corridor.road_name_gu or "").strip()).lower()
+    q_lower = query_raw.lower()
+
+    if code_norm == q_lower:
+        return 120
+    if name_norm == query_norm or mr_norm == q_lower or gu_norm == q_lower:
+        return 110
+    if code_norm.startswith(q_lower):
+        return 95
+    if name_norm.startswith(query_norm) or mr_norm.startswith(q_lower) or gu_norm.startswith(q_lower):
+        return 90
+    if query_norm in name_norm or q_lower in code_norm or q_lower in mr_norm or q_lower in gu_norm:
+        return 75
+    return 50
+
+
+@bp.get("/roads")
+def list_or_search_parent_roads():
+    """List and search parent roads (`RoadCorridor`) strictly scoped to department's GIS jurisdiction."""
+    db = _db_session_or_error()
+    if db is None:
+        return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
+
+    try:
+        principal = _require_staff_principal(("administration", "civil_engineer"))
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    allowed_region_ids = _extract_authorized_region_ids(principal)
+    raw_q = request.args.get("q", "")
+    q = _clean_search_query(raw_q)
+    if len(q) > 200:
+        return _err(400, "INVALID_QUERY", "Search query must be 200 characters or fewer.")
+
+    road_type = request.args.get("road_type", "").strip().lower()
+    raw_bbox = request.args.get("bbox", "").strip()
+    include_geom = request.args.get("include_geometry", "0") == "1"
+
+    try:
+        limit = min(max(int(request.args.get("limit", "25")), 1), 100)
+        offset = max(int(request.args.get("offset", "0")), 0)
+    except ValueError:
+        return _err(400, "INVALID_PAGINATION", "Invalid limit or offset.")
+
+    bbox_tuple = None
+    if raw_bbox:
+        try:
+            bbox_tuple = _parse_bbox(raw_bbox)
+        except ValueError as exc:
+            return _err(400, "INVALID_BBOX", str(exc))
+
+    if not allowed_region_ids:
+        return _ok(
+            {
+                "items": [],
+                "total": 0,
+                "limit": limit,
+                "offset": offset,
+                "search_status": "jurisdiction_unmapped_in_gis",
+                "authorized_jurisdiction": principal.get("governing_body_name"),
+                "authorized_region_ids": [],
+            }
+        )
+
+    with db.session() as session:
+        if not sa_inspect(session.get_bind()).has_table("road_corridors"):
+            return _ok(
+                {
+                    "items": [],
+                    "total": 0,
+                    "limit": limit,
+                    "offset": offset,
+                    "search_status": "no_imported_roads",
+                    "authorized_jurisdiction": principal.get("governing_body_name"),
+                    "authorized_region_ids": allowed_region_ids,
+                }
+            )
+
+        base_filters = [
+            RoadCorridor.active.is_(True),
+            _corridor_region_filter(allowed_region_ids),
+        ]
+        if road_type:
+            types = [t.strip().lower() for t in road_type.split(",") if t.strip()]
+            if types:
+                base_filters.append(func.lower(RoadCorridor.road_type).in_(types))
+        if bbox_tuple is not None:
+            min_lon, min_lat, max_lon, max_lat = bbox_tuple
+            base_filters.extend(
+                [
+                    RoadCorridor.max_lon >= min_lon,
+                    RoadCorridor.min_lon <= max_lon,
+                    RoadCorridor.max_lat >= min_lat,
+                    RoadCorridor.min_lat <= max_lat,
+                ]
+            )
+
+        filters = list(base_filters)
+        intent = parse_query_intent(q) if q else None
+        if q and intent is not None:
+            matched_ext_ids: List[str] = []
+            if sa_inspect(session.get_bind()).has_table("road_way_metadata"):
+                meta_ors = []
+                for term in list(dict.fromkeys([q] + list(intent["all_terms"])))[:16]:
+                    pat = f"%{_escape_like(term)}%"
+                    meta_ors.append(RoadWayMetadata.search_text.ilike(pat, escape="\\"))
+                    meta_ors.append(RoadWayMetadata.normalized_refs.ilike(pat, escape="\\"))
+                tokens = list(intent["tokens"])
+                if len(tokens) >= 2:
+                    meta_ors.append(
+                        and_(
+                            *[
+                                RoadWayMetadata.search_text.ilike(
+                                    f"%{_escape_like(tok)}%", escape="\\"
+                                )
+                                for tok in tokens
+                            ]
+                        )
+                    )
+                if meta_ors:
+                    wids = (
+                        session.execute(select(RoadWayMetadata.osm_way_id).where(or_(*meta_ors)).limit(500))
+                        .scalars()
+                        .all()
+                    )
+                    matched_ext_ids = [str(wid) for wid in wids]
+
+            search_ors = []
+            search_terms = list(dict.fromkeys([q] + list(intent["all_terms"])))[:16]
+            for term in search_terms:
+                pat = f"%{_escape_like(term)}%"
+                search_ors.extend(
+                    [
+                        RoadCorridor.road_name.ilike(pat, escape="\\"),
+                        RoadCorridor.road_name_mr.ilike(pat, escape="\\"),
+                        RoadCorridor.road_name_gu.ilike(pat, escape="\\"),
+                        RoadCorridor.road_code.ilike(pat, escape="\\"),
+                    ]
+                )
+            tokens = list(intent["tokens"])
+            if len(tokens) >= 2:
+                search_ors.append(
+                    and_(
+                        *[
+                            or_(
+                                RoadCorridor.road_name.ilike(f"%{_escape_like(tok)}%", escape="\\"),
+                                RoadCorridor.road_code.ilike(f"%{_escape_like(tok)}%", escape="\\"),
+                            )
+                            for tok in tokens
+                        ]
+                    )
+                )
+            if matched_ext_ids:
+                search_ors.append(
+                    and_(
+                        RoadCorridor.source_system == "osm",
+                        RoadCorridor.external_road_id.in_(matched_ext_ids),
+                    )
+                )
+            filters.append(or_(*search_ors))
+
+        total = int(
+            session.scalar(select(func.count()).select_from(RoadCorridor).where(*filters)) or 0
+        )
+        stmt = select(RoadCorridor).where(*filters).order_by(
+            RoadCorridor.road_name.asc(), RoadCorridor.road_code.asc()
+        )
+        if not include_geom:
+            stmt = stmt.options(defer(RoadCorridor.geometry))
+
+        if q and intent is not None and total > 0:
+            candidates = session.execute(stmt.limit(max(250, offset + limit))).scalars().all()
+            q_norm = str(intent.get("norm") or normalize_text(q))
+            candidates.sort(
+                key=lambda c: (
+                    -_score_corridor_match(c, q_norm, q),
+                    (c.road_name or "").lower(),
+                    (c.road_code or "").lower(),
+                )
+            )
+            rows = candidates[offset : offset + limit]
+        else:
+            rows = session.execute(stmt.limit(limit).offset(offset)).scalars().all()
+
+        summary_map = _build_corridor_summary_map(
+            session, [r.road_id for r in rows], allowed_region_ids=allowed_region_ids
+        )
+        items = [
+            _serialize_corridor(
+                r,
+                summary=summary_map.get(r.road_id),
+                include_geometry=include_geom,
+            )
+            for r in rows
+        ]
+
+        if total > 0:
+            search_status = "matches_found"
+        elif q:
+            has_any_in_dept = session.scalar(
+                select(RoadCorridor.road_id).where(*base_filters).limit(1)
+            )
+            search_status = "no_matches" if has_any_in_dept else "no_imported_roads"
+        else:
+            search_status = "no_imported_roads"
+
+    return _ok(
+        {
+            "items": items,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "search_status": search_status,
+            "authorized_jurisdiction": principal.get("governing_body_name"),
+            "authorized_region_ids": allowed_region_ids,
+        }
+    )
+
+
+@bp.get("/roads/<road_id>")
+def get_parent_road_detail(road_id: str):
+    """Retrieve a parent road, its summary stats, and its associated segments (department-isolated)."""
+    db = _db_session_or_error()
+    if db is None:
+        return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
+
+    clean_road_id = str(road_id or "").strip()
+    if not clean_road_id or len(clean_road_id) > 64:
+        return _err(400, "INVALID_ROAD_ID", "Invalid parent road identifier.")
+
+    try:
+        principal = _require_staff_principal(("administration", "civil_engineer"))
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    allowed_region_ids = _extract_authorized_region_ids(principal)
+
+    with db.session() as session:
+        if not sa_inspect(session.get_bind()).has_table("road_corridors"):
+            return _err(404, "ROAD_NOT_FOUND", "Parent road not found.")
+        corridor = session.get(RoadCorridor, clean_road_id)
+        if corridor is None or not corridor.active:
+            return _err(404, "ROAD_NOT_FOUND", "Parent road not found.")
+        if not _corridor_in_authorized_regions(corridor, allowed_region_ids):
+            return _err(
+                403,
+                "FORBIDDEN",
+                "Requested road is outside your department's GIS jurisdiction.",
+            )
+
+        segs = (
+            session.execute(
+                select(RoadSegment)
+                .where(
+                    RoadSegment.road_id == clean_road_id,
+                    RoadSegment.active.is_(True),
+                    _segment_in_authorized_or_inherited_region(allowed_region_ids),
+                )
+                .order_by(RoadSegment.segment_key.asc(), RoadSegment.segment_id.asc())
+            )
+            .scalars()
+            .all()
+        )
+        summary = _build_corridor_summary_map(
+            session, [clean_road_id], allowed_region_ids=allowed_region_ids
+        ).get(clean_road_id, _empty_corridor_summary())
+        road_payload = _serialize_corridor(corridor, summary=summary, include_geometry=True)
+        if road_payload.get("bbox") is None and segs:
+            road_payload["bbox"] = [
+                min(float(s.min_lon) for s in segs),
+                min(float(s.min_lat) for s in segs),
+                max(float(s.max_lon) for s in segs),
+                max(float(s.max_lat) for s in segs),
+            ]
+        features = [_segment_geojson_feature(s) for s in segs]
+
+    return _ok(
+        {
+            "road": road_payload,
+            "summary": summary,
+            "segments": {
+                "type": "FeatureCollection",
+                "features": features,
+            },
+        }
+    )
+
+
+@bp.get("/roads/<road_id>/segments")
+def list_parent_road_segments(road_id: str):
+    """Retrieve segments belonging to a specific parent road (department-isolated)."""
+    db = _db_session_or_error()
+    if db is None:
+        return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
+
+    clean_road_id = str(road_id or "").strip()
+    if not clean_road_id or len(clean_road_id) > 64:
+        return _err(400, "INVALID_ROAD_ID", "Invalid parent road identifier.")
+
+    try:
+        principal = _require_staff_principal(("administration", "civil_engineer"))
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    allowed_region_ids = _extract_authorized_region_ids(principal)
+    try:
+        limit = min(max(int(request.args.get("limit", "250")), 1), MAX_SEGMENT_LIMIT)
+        offset = max(int(request.args.get("offset", "0")), 0)
+    except ValueError:
+        return _err(400, "INVALID_PAGINATION", "Invalid limit or offset.")
+
+    with db.session() as session:
+        if not sa_inspect(session.get_bind()).has_table("road_corridors"):
+            return _err(404, "ROAD_NOT_FOUND", "Parent road not found.")
+        corridor = session.get(RoadCorridor, clean_road_id)
+        if corridor is None or not corridor.active:
+            return _err(404, "ROAD_NOT_FOUND", "Parent road not found.")
+        if not _corridor_in_authorized_regions(corridor, allowed_region_ids):
+            return _err(
+                403,
+                "FORBIDDEN",
+                "Requested road is outside your department's GIS jurisdiction.",
+            )
+
+        filters = [
+            RoadSegment.road_id == clean_road_id,
+            RoadSegment.active.is_(True),
+            _segment_in_authorized_or_inherited_region(allowed_region_ids),
+        ]
+        total = int(
+            session.scalar(select(func.count()).select_from(RoadSegment).where(*filters)) or 0
+        )
+        segs = (
+            session.execute(
+                select(RoadSegment)
+                .where(*filters)
+                .order_by(RoadSegment.segment_key.asc(), RoadSegment.segment_id.asc())
+                .limit(limit)
+                .offset(offset)
+            )
+            .scalars()
+            .all()
+        )
+        features = [_segment_geojson_feature(s) for s in segs]
+        road_code = corridor.road_code
+        road_name = corridor.road_name
+
+    return _ok(
+        {
+            "road_id": clean_road_id,
+            "road_code": road_code,
+            "road_name": road_name,
+            "type": "FeatureCollection",
+            "features": features,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+    )
+
+
+def _segment_accessible_for_staff(session, seg: RoadSegment, allowed_region_ids: List[str]) -> bool:
+    if _segment_in_authorized_regions(seg, allowed_region_ids):
+        return True
+    has_any_region = any(
+        (
+            seg.country_region_id,
+            seg.state_region_id,
+            seg.district_region_id,
+            seg.subdistrict_region_id,
+            seg.municipality_region_id,
+        )
+    )
+    if not has_any_region and seg.road_id and sa_inspect(session.get_bind()).has_table("road_corridors"):
+        parent_corridor = session.get(RoadCorridor, seg.road_id)
+        if parent_corridor is not None:
+            return _corridor_in_authorized_regions(parent_corridor, allowed_region_ids)
+    return False
+
+
 @bp.get("/road-segments/<segment_id>")
 def get_road_segment_detail(segment_id: str):
     db = _db_session_or_error()
     if db is None:
         return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
 
+    try:
+        principal = _resolve_staff_principal_from_request(optional=True)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
     with db.session() as session:
         seg = session.get(RoadSegment, segment_id)
         if seg is None:
             return _err(404, "SEGMENT_NOT_FOUND", "Road segment not found.")
+        if principal is not None:
+            allowed_region_ids = _extract_authorized_region_ids(principal)
+            if not _segment_accessible_for_staff(session, seg, allowed_region_ids):
+                return _err(
+                    403,
+                    "FORBIDDEN",
+                    "Requested road segment is outside your department's GIS jurisdiction.",
+                )
 
         reg_ids = [
             rid
@@ -606,9 +1190,23 @@ def get_road_segment_detail(segment_id: str):
             or bool(assessments)
         )
 
+        parent_road_payload = None
+        if seg.road_id and sa_inspect(session.get_bind()).has_table("road_corridors"):
+            parent_corridor = session.get(RoadCorridor, seg.road_id)
+            if parent_corridor is not None:
+                parent_summary = _build_corridor_summary_map(
+                    session, [parent_corridor.road_id]
+                ).get(parent_corridor.road_id)
+                parent_road_payload = _serialize_corridor(
+                    parent_corridor, summary=parent_summary, include_geometry=False
+                )
+
         feature = _segment_geojson_feature(seg)
         feature["properties"].update(
             {
+                "road_id": seg.road_id,
+                "road_code": parent_road_payload["road_code"] if parent_road_payload else None,
+                "parent_road_name": parent_road_payload["road_name"] if parent_road_payload else None,
                 "country_name": regions_map.get(seg.country_region_id or ""),
                 "state_name": regions_map.get(seg.state_region_id or ""),
                 "district_name": regions_map.get(seg.district_region_id or ""),
@@ -637,6 +1235,7 @@ def get_road_segment_detail(segment_id: str):
         return _ok(
             {
                 "segment": feature,
+                "parent_road": parent_road_payload,
                 "jurisdiction_active": jurisdiction_active,
                 "jurisdiction_status": jurisdiction_status,
                 "srams_intelligence_available": jurisdiction_active,
@@ -702,10 +1301,23 @@ def list_segment_reports(segment_id: str):
     except ValueError:
         return _err(400, "INVALID_PAGINATION", "Invalid limit or offset.")
 
+    try:
+        principal = _resolve_staff_principal_from_request(optional=True)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
     with db.session() as session:
         seg = session.get(RoadSegment, segment_id)
         if seg is None:
             return _err(404, "SEGMENT_NOT_FOUND", "Road segment not found.")
+        if principal is not None:
+            allowed_region_ids = _extract_authorized_region_ids(principal)
+            if not _segment_accessible_for_staff(session, seg, allowed_region_ids):
+                return _err(
+                    403,
+                    "FORBIDDEN",
+                    "Requested road segment is outside your department's GIS jurisdiction.",
+                )
         rows = (
             session.execute(
                 select(CitizenReport)
@@ -843,9 +1455,7 @@ def gis_summary():
     principal = _resolve_staff_principal_from_request(optional=True)
     authorized_region_ids: Optional[List[str]] = None
     if principal is not None:
-        authorized_region_ids = [
-            str(r) for r in ((principal.get("gis_scope") or {}).get("authorized_region_ids") or []) if r
-        ]
+        authorized_region_ids = _extract_authorized_region_ids(principal)
         if region_id and region_id not in authorized_region_ids:
             return _err(403, "FORBIDDEN", "Requested region is outside your department's GIS jurisdiction.")
         if not authorized_region_ids:
@@ -954,9 +1564,7 @@ def get_vector_tile(z: int, x: int, y: int):
     principal = _resolve_staff_principal_from_request(optional=True)
     allowed_region_ids: Optional[List[str]] = None
     if principal is not None:
-        allowed_region_ids = [
-            str(r) for r in ((principal.get("gis_scope") or {}).get("authorized_region_ids") or []) if r
-        ]
+        allowed_region_ids = _extract_authorized_region_ids(principal)
         if not allowed_region_ids:
             resp = Response(b"", status=200, mimetype="application/vnd.mapbox-vector-tile")
             resp.headers["Cache-Control"] = "no-store"

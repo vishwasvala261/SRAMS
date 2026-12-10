@@ -2,6 +2,7 @@ from .admin_session import AdminSession
 from .administrator import Administrator, ROLE_ADMIN, ROLE_PRIMARY_ADMIN
 from .auth_roles import CivilEngineer, RevokedAuthToken, RoadMaintenanceAction
 from . import gis  # noqa: F401
+from .gis import RoadCorridor, RoadSegment
 from .assignment import (
     ASSIGNMENT_STATUS_COMPLETED,
     ASSIGNMENT_STATUS_PENDING,

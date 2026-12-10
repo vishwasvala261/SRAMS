@@ -873,9 +873,12 @@
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.4rem;
   flex-shrink: 0;
+  position: relative;
+  z-index: 450;
 }
 
 .srams-workspace-title {
@@ -899,6 +902,8 @@
   justify-content: center;
   position: relative;
   overflow: hidden;
+  isolation: isolate;
+  z-index: 0;
 }
 
 [data-theme='dark'] .srams-map-canvas-slot {
@@ -3831,6 +3836,26 @@
   flex: 1;
 }
 
+.srams-map-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.srams-map-reset-btn:hover {
+  background-color: var(--bg-surface-hover, rgba(0, 0, 0, 0.04));
+  border-color: var(--border-strong);
+}
+
 .srams-wiz-inline-edit-link {
   border: 1px solid currentColor;
   background: transparent;
@@ -5070,6 +5095,26 @@
   flex: 1;
 }
 
+.srams-map-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.srams-map-reset-btn:hover {
+  background-color: var(--bg-surface-hover, rgba(0, 0, 0, 0.04));
+  border-color: var(--border-strong);
+}
+
 .srams-detail-dl {
   margin: 0;
   display: grid;
@@ -5416,7 +5461,7 @@
 .srams-map-canvas-slot > .gis-map-frame {
   width: 100%;
   height: 100%;
-  min-height: 440px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -5425,6 +5470,362 @@
 .srams-map-canvas-slot .gis-leaflet-container {
   width: 100%;
   height: 100%;
-  min-height: 440px;
+  min-height: 0;
+}
+
+/* Parent Road & Segment Selector / Drawer Distinction */
+.srams-corridor-toolbar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  width: 100%;
+}
+
+.srams-corridor-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.srams-corridor-search-form {
+  position: relative;
+  display: flex;
+  flex: 1 1 260px;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.srams-corridor-search-input {
   flex: 1;
+  min-width: 180px;
+  padding: 0.42rem 0.7rem;
+  border: 1px solid rgba(15, 41, 66, 0.18);
+  border-radius: 6px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  background: #ffffff;
+}
+
+.srams-corridor-search-input:focus {
+  outline: none;
+  border-color: #2a7b76;
+  box-shadow: 0 0 0 2px rgba(42, 123, 118, 0.16);
+}
+
+.srams-corridor-clear-btn {
+  padding: 0.25rem 0.55rem;
+  border: 1px solid rgba(15, 41, 66, 0.16);
+  border-radius: 6px;
+  background: #f5f7f9;
+  color: #0f2942;
+  font-size: 0.9rem;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.srams-corridor-search-btn {
+  padding: 0.42rem 0.8rem;
+  border-radius: 6px;
+  border: 1px solid #0f2942;
+  background: #0f2942;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.srams-corridor-search-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.srams-search-mode-switch {
+  display: inline-flex;
+  border: 1px solid rgba(15, 41, 66, 0.18);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f5f7f9;
+}
+
+.srams-search-mode-btn {
+  padding: 0.38rem 0.65rem;
+  border: none;
+  background: transparent;
+  color: #0f2942;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.srams-search-mode-btn.is-active {
+  background: #2a7b76;
+  color: #ffffff;
+}
+
+.srams-corridor-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 1100;
+  max-height: 250px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid rgba(15, 41, 66, 0.18);
+  border-radius: 8px;
+  box-shadow: 0 10px 24px rgba(15, 41, 66, 0.14);
+  display: flex;
+  flex-direction: column;
+}
+
+.srams-corridor-dropdown-state {
+  padding: 0.75rem 0.9rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.srams-corridor-dropdown-error {
+  padding: 0.75rem 0.9rem;
+  font-size: 0.8rem;
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.srams-corridor-result-item {
+  width: 100%;
+  text-align: left;
+  padding: 0.58rem 0.85rem;
+  border: none;
+  border-bottom: 1px solid rgba(15, 41, 66, 0.08);
+  background: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.srams-corridor-result-item:last-child {
+  border-bottom: none;
+}
+
+.srams-corridor-result-item:hover,
+.srams-corridor-result-item.is-active {
+  background: rgba(42, 123, 118, 0.08);
+}
+
+.srams-corridor-result-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: #0f2942;
+}
+
+.srams-corridor-result-code,
+.srams-corridor-result-badge {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(15, 41, 66, 0.08);
+  color: #0f2942;
+  white-space: nowrap;
+}
+
+.srams-corridor-result-badge.is-segment {
+  background: rgba(42, 123, 118, 0.14);
+  color: #2a7b76;
+}
+
+.srams-corridor-result-sub {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.srams-corridor-result-meta {
+  display: flex;
+  gap: 0.65rem;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  text-transform: capitalize;
+}
+
+.srams-corridor-geometry-notice {
+  font-size: 0.76rem;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  padding: 0.35rem 0.6rem;
+}
+
+.srams-entity-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+}
+
+.srams-entity-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.srams-entity-badge.is-parent-road {
+  background: rgba(15, 41, 66, 0.1);
+  color: #0f2942;
+}
+
+.srams-entity-badge.is-segment {
+  background: rgba(42, 123, 118, 0.12);
+  color: #2a7b76;
+}
+
+.srams-entity-code {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.srams-parent-road-back-btn {
+  padding: 0.24rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid rgba(42, 123, 118, 0.35);
+  background: rgba(42, 123, 118, 0.08);
+  color: #0f2942;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.srams-road-summary-box {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: #f5f7f9;
+  border: 1px solid rgba(15, 41, 66, 0.1);
+  margin-bottom: 1rem;
+}
+
+.srams-road-stat-label {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.15rem;
+}
+
+.srams-drawer-subheading {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #0f2942;
+  margin: 0 0 0.5rem;
+}
+
+.srams-road-segment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.srams-road-segment-item {
+  width: 100%;
+  text-align: left;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid rgba(15, 41, 66, 0.12);
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.srams-road-segment-item:hover,
+.srams-road-segment-item.is-selected {
+  border-color: #2a7b76;
+  background: rgba(42, 123, 118, 0.06);
+}
+
+.srams-road-segment-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.25rem;
+  font-size: 0.82rem;
+  color: #0f2942;
+}
+
+.srams-road-segment-item-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.srams-seg-cond {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.srams-seg-cond.is-green {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.srams-seg-cond.is-yellow {
+  background: #fef9c3;
+  color: #854d0e;
+}
+
+.srams-seg-cond.is-red {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.srams-drawer-muted {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.srams-drawer-error {
+  font-size: 0.82rem;
+  color: #b91c1c;
+}
+  flex: 1;
+}
+
+.srams-map-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.srams-map-reset-btn:hover {
+  background-color: var(--bg-surface-hover, rgba(0, 0, 0, 0.04));
+  border-color: var(--border-strong);
 }

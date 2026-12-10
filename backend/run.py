@@ -11,6 +11,11 @@ logger = logging.getLogger("srams.runner")
 
 
 def _bootstrap_schema_if_configured() -> None:
+    auto_bootstrap = os.environ.get("SRAMS_AUTO_SCHEMA_BOOTSTRAP", "1").strip().lower()
+    if auto_bootstrap in {"0", "false", "no"}:
+        logger.info("SRAMS_AUTO_SCHEMA_BOOTSTRAP is disabled; skipping startup schema bootstrap.")
+        return
+
     url = build_database_url()
     if url is None:
         logger.warning(
@@ -21,8 +26,8 @@ def _bootstrap_schema_if_configured() -> None:
     try:
         ensure_mysql_database_and_tables(url)
         logger.info("Verified MySQL database and registration tables are ready.")
-    except Exception as exc:
-        logger.error("Failed to verify/initialize MySQL schema on startup: %s", type(exc).__name__)
+    except Exception:
+        logger.exception("Failed to verify/initialize MySQL schema on startup.")
 
 
 _bootstrap_schema_if_configured()

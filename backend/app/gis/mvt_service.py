@@ -30,7 +30,7 @@ from shapely import (
 from shapely.errors import GEOSException
 from shapely.geometry import MultiLineString, MultiPolygon, Polygon, box
 from shapely.ops import linemerge
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models.gis import AdminRegion, RoadSegment
