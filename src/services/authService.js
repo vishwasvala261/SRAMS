@@ -33,6 +33,14 @@ export function getActiveCsrfToken() {
   return activeCsrfToken;
 }
 
+export async function ensureAdminCsrfToken() {
+  if (activeCsrfToken) {
+    return activeCsrfToken;
+  }
+  await fetchAuthenticatedAdmin();
+  return activeCsrfToken;
+}
+
 function mapFieldErrors(fields = {}) {
   const mapped = {};
   Object.entries(fields).forEach(([key, msg]) => {

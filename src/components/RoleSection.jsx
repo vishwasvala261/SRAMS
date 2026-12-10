@@ -95,6 +95,10 @@ export default function RoleSection({ selectedRole, onSelectRole }) {
                         Register Department
                       </RouteLink>
                     </div>
+                  ) : role.id === 'engineer' ? (
+                    <RouteLink to="/engineer/login" className="btn btn-primary role-btn mt-auto">
+                      Login as {role.shortLabel}
+                    </RouteLink>
                   ) : (
                     <button
                       type="button"

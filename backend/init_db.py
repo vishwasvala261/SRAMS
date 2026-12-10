@@ -10,23 +10,114 @@ import logging
 import re
 import sys
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import URL
 
-from app.config import build_database_url
+from app.config import build_database_connect_args, build_database_url
 from app.database import Database
 
 logger = logging.getLogger("srams.init_db")
 
 
-def ensure_mysql_database_and_tables(url=None) -> bool:
+def apply_incremental_migrations(engine) -> None:
+    """
+    Idempotent, additive schema upgrades for tables that already exist
+    (`create_all` only creates missing tables, it never adds columns).
+    Mirrors migrations/004_engineer_registration_hardening.sql. Never drops data.
+    """
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    dialect = engine.dialect.name
+    with engine.begin() as conn:
+        if "engineers" in tables:
+            columns = {c["name"] for c in insp.get_columns("engineers")}
+            if "other_qualification" not in columns:
+                position = " AFTER `qualification`" if dialect == "mysql" else ""
+                conn.execute(
+                    text(
+                        "ALTER TABLE engineers ADD COLUMN other_qualification "
+                        f"VARCHAR(150) NULL{position}"
+                    )
+                )
+                logger.info("Added engineers.other_qualification column")
+
+            if "engineer_sequence_counters" in tables or "engineer_sequence_counters" in set(
+                inspect(conn).get_table_names()
+            ):
+                ignore = "INSERT IGNORE" if dialect == "mysql" else "INSERT OR IGNORE"
+                conn.execute(
+                    text(
+                        f"{ignore} INTO engineer_sequence_counters (department_id, last_sequence) "
+                        "SELECT department_id, MAX(department_sequence) FROM engineers "
+                        "GROUP BY department_id"
+                    )
+                )
+
+        if "inspections" in tables:
+            insp_cols = {c["name"] for c in insp.get_columns("inspections")}
+            insp_uqs = {u["name"] for u in insp.get_unique_constraints("inspections")}
+            insp_idxs = {ix["name"] for ix in insp.get_indexes("inspections")}
+
+            if "assignment_id" not in insp_cols:
+                position = " AFTER `inspection_id`" if dialect == "mysql" else ""
+                conn.execute(
+                    text(
+                        "ALTER TABLE inspections ADD COLUMN assignment_id "
+                        f"VARCHAR(32) NULL{position}"
+                    )
+                )
+                logger.info("Added inspections.assignment_id column")
+
+            if "submitted_assignment_key" not in insp_cols:
+                position = " AFTER `assignment_id`" if dialect == "mysql" else ""
+                conn.execute(
+                    text(
+                        "ALTER TABLE inspections ADD COLUMN submitted_assignment_key "
+                        f"VARCHAR(32) NULL{position}"
+                    )
+                )
+                logger.info("Added inspections.submitted_assignment_key column")
+
+            if "ix_inspections_assignment_id" not in insp_idxs:
+                conn.execute(
+                    text(
+                        "CREATE INDEX ix_inspections_assignment_id "
+                        "ON inspections (assignment_id)"
+                    )
+                )
+
+            if "uq_inspections_submitted_assignment" not in insp_uqs:
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX uq_inspections_submitted_assignment "
+                        "ON inspections (submitted_assignment_key)"
+                    )
+                )
+
+            if dialect == "mysql" and "inspection_assignments" in tables:
+                fks = {fk.get("name") for fk in insp.get_foreign_keys("inspections")}
+                if "fk_inspections_assignment_id" not in fks:
+                    conn.execute(
+                        text(
+                            "ALTER TABLE inspections ADD CONSTRAINT fk_inspections_assignment_id "
+                            "FOREIGN KEY (assignment_id) REFERENCES inspection_assignments (assignment_id) "
+                            "ON DELETE SET NULL ON UPDATE CASCADE"
+                        )
+                    )
+
+
+def ensure_mysql_database_and_tables(url=None, connect_args=None) -> bool:
     url = url or build_database_url()
     if url is None:
         return False
 
+    if connect_args is None:
+        connect_args = build_database_connect_args()
+
     if not str(url).startswith("mysql"):
         db = Database(url)
         db.create_all()
+        apply_incremental_migrations(db.engine)
         db.engine.dispose()
         return True
 
@@ -35,7 +126,8 @@ def ensure_mysql_database_and_tables(url=None) -> bool:
         raise ValueError("DB_NAME may contain only letters, digits and underscores.")
 
     server_url: URL = url.set(database="")
-    server_engine = create_engine(server_url)
+    engine_kwargs = {"connect_args": dict(connect_args)} if connect_args else {}
+    server_engine = create_engine(server_url, **engine_kwargs)
     try:
         with server_engine.connect() as conn:
             conn.execute(
@@ -48,9 +140,10 @@ def ensure_mysql_database_and_tables(url=None) -> bool:
     finally:
         server_engine.dispose()
 
-    database = Database(url)
+    database = Database(url, connect_args=connect_args)
     try:
         database.create_all()
+        apply_incremental_migrations(database.engine)
     finally:
         database.engine.dispose()
     return True
@@ -74,7 +167,11 @@ def main() -> int:
     db_name = getattr(url, "database", None) or "srams_db"
     print(
         f"Database '{db_name}' is ready "
-        "(tables: departments, administrators, department_id_counters, admin_sessions)."
+        "(tables: departments, administrators, department_id_counters, admin_sessions, "
+        "engineers, engineer_sequence_counters, engineer_sessions, inspections, "
+        "inspection_id_counters, inspection_damage_types, inspection_safety_hazards, "
+        "inspection_photographs, assignment_id_counters, inspection_assignments, "
+        "notifications, assignment_activity_history)."
     )
     return 0
 

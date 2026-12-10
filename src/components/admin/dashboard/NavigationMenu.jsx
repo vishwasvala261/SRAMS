@@ -16,7 +16,14 @@ export const DASHBOARD_NAVIGATION_ITEMS = [
   {
     id: 'engineer-management',
     label: 'Engineer Management',
-    icon: 'engineers'
+    icon: 'engineers',
+    path: '/admin/engineers'
+  },
+  {
+    id: 'inspections',
+    label: 'Inspections',
+    icon: 'clipboard',
+    path: '/admin/inspections'
   },
   {
     id: 'maintenance',

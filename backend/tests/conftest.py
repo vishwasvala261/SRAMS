@@ -9,6 +9,7 @@ The test database is wiped between tests, so NEVER point it at srams_db.
 import os
 import tempfile
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -26,7 +27,10 @@ STATES = [
 ]
 DISTRICTS = {
     "27": [{"code": "490", "name": "Pune"}],
-    "24": [{"code": "459", "name": "Surat"}],
+    "24": [
+        {"code": "459", "name": "Surat"},
+        {"code": "446", "name": "Gandhinagar"},
+    ],
     "9": [{"code": "600", "name": "Lucknow"}],
 }
 BODIES = {
@@ -35,6 +39,9 @@ BODIES = {
         {"code": "251528", "name": "Pimpri Chinchwad Municipal Corporation"},
     ],
     ("459", "MUNICIPAL_CORPORATION"): [{"code": "300459", "name": "Surat Municipal Corporation"}],
+    ("446", "MUNICIPAL_CORPORATION"): [
+        {"code": "300446", "name": "Gandhinagar Municipal Corporation"}
+    ],
     ("600", "MUNICIPAL_CORPORATION"): [{"code": "300600", "name": "Lucknow Municipal Corporation"}],
 }
 
@@ -86,8 +93,28 @@ def database():
         url = f"sqlite:///{tmp_path}"
     db = Database(url)
     db.create_all()
+    from init_db import apply_incremental_migrations
+
+    apply_incremental_migrations(db.engine)
     with db.engine.begin() as conn:  # wipe for isolation (test DB only)
-        for table in ("admin_sessions", "administrators", "departments", "department_id_counters"):
+        for table in (
+            "assignment_activity_history",
+            "notifications",
+            "inspection_photographs",
+            "inspection_safety_hazards",
+            "inspection_damage_types",
+            "inspections",
+            "inspection_assignments",
+            "assignment_id_counters",
+            "inspection_id_counters",
+            "engineer_sessions",
+            "admin_sessions",
+            "engineers",
+            "engineer_sequence_counters",
+            "administrators",
+            "departments",
+            "department_id_counters",
+        ):
             conn.execute(text(f"DELETE FROM {table}"))
     yield db
     db.engine.dispose()
@@ -109,8 +136,8 @@ def clock():
 
 
 @pytest.fixture()
-def app(database, clock):
-    config = Config()
+def app(database, clock, tmp_path):
+    config = Config(inspection_upload_dir=Path(tmp_path) / "inspections")
     return create_app(config=config, database=database, directory_service=FakeDirectory(), clock=clock)
 
 

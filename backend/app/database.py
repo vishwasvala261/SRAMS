@@ -1,7 +1,7 @@
 """Database engine/session management (SQLAlchemy 2.x)."""
 
 from contextlib import contextmanager
-from typing import Iterator, Optional
+from typing import Dict, Iterator, Optional
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -15,23 +15,27 @@ class Base(DeclarativeBase):
 class Database:
     """Owns the engine and hands out sessions. One instance per Flask app."""
 
-    def __init__(self, database_url):
+    def __init__(self, database_url, connect_args: Optional[Dict[str, object]] = None):
         self.engine: Optional[Engine] = None
         self._session_factory: Optional[sessionmaker] = None
         if database_url is not None:
-            self.configure(database_url)
+            self.configure(database_url, connect_args=connect_args)
 
     @property
     def is_configured(self) -> bool:
         return self.engine is not None
 
-    def configure(self, database_url) -> None:
+    def configure(
+        self, database_url, connect_args: Optional[Dict[str, object]] = None
+    ) -> None:
         url_text = str(database_url)
         kwargs = {"pool_pre_ping": True, "future": True}
         if url_text.startswith("sqlite"):
             kwargs["connect_args"] = {"timeout": 30, "check_same_thread": False}
         else:
             kwargs.update(pool_recycle=1800, pool_size=10, max_overflow=10)
+            if connect_args:
+                kwargs["connect_args"] = dict(connect_args)
         self.engine = create_engine(database_url, **kwargs)
         if url_text.startswith("sqlite"):
             @event.listens_for(self.engine, "connect")

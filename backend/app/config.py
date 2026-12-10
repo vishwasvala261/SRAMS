@@ -4,7 +4,7 @@ import os
 import secrets
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Optional, Set
+from typing import Dict, Optional, Set
 
 from dotenv import load_dotenv
 from sqlalchemy.engine import URL, make_url
@@ -46,6 +46,14 @@ def build_database_url() -> Optional[URL]:
     )
 
 
+def build_database_connect_args() -> Dict[str, object]:
+    """Build optional MySQL connect_args (passes SSL CA when DB_SSL_CA is set)."""
+    ssl_ca = os.environ.get("DB_SSL_CA", "").strip()
+    if ssl_ca:
+        return {"ssl": {"ca": ssl_ca}}
+    return {}
+
+
 def _resolve_secret_key() -> str:
     configured = os.environ.get("SECRET_KEY", "").strip()
     if configured:
@@ -59,6 +67,7 @@ def _resolve_secret_key() -> str:
 @dataclass
 class Config:
     database_url: object = None
+    database_connect_args: Dict[str, object] = field(default_factory=dict)
     secret_key: str = field(default_factory=_resolve_secret_key)
     session_cookie_name: str = "srams_admin_session"
     session_cookie_httponly: bool = True
@@ -73,8 +82,14 @@ class Config:
             "http://localhost:5000",
         }
     )
-    max_content_length: int = 16 * 1024
+    max_content_length: int = 32 * 1024 * 1024  # supports multipart inspection photo uploads
+    max_photo_size_bytes: int = 5 * 1024 * 1024  # 5 MB per photograph
+    max_photos_per_inspection: int = 20
+    inspection_upload_dir: str = field(
+        default_factory=lambda: os.path.join(BACKEND_DIR, "storage", "inspections")
+    )
     vite_dev_origin: str = "http://127.0.0.1:5173"
+    road_lookup_api_url: str = ""
     password_hash_method: str = "scrypt"
 
     @property
@@ -95,10 +110,17 @@ class Config:
 
         cfg = cls(
             database_url=build_database_url(),
+            database_connect_args=build_database_connect_args(),
             secret_key=_resolve_secret_key(),
             session_cookie_secure=cookie_secure,
             session_ttl_seconds=max(60, ttl),
+            inspection_upload_dir=os.environ.get(
+                "INSPECTION_UPLOAD_DIR",
+                os.path.join(BACKEND_DIR, "storage", "inspections"),
+            ).strip()
+            or os.path.join(BACKEND_DIR, "storage", "inspections"),
         )
         cfg.allowed_origins |= extra
         cfg.vite_dev_origin = os.environ.get("VITE_DEV_ORIGIN", cfg.vite_dev_origin)
+        cfg.road_lookup_api_url = os.environ.get("ROAD_LOOKUP_API_URL", "").strip()
         return cfg
