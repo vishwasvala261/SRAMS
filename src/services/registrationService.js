@@ -8,7 +8,39 @@
  */
 
 const REGISTER_URL = '/api/departments/register';
+const CHECK_MUNICIPAL_BODY_URL = '/api/departments/check-municipal-body';
 const REQUEST_TIMEOUT_MS = 30000;
+
+export async function checkMunicipalBodyAvailability({
+  stateCode,
+  districtCode,
+  governingBodyType,
+  governingBodyName
+}) {
+  if (!stateCode || !districtCode || !governingBodyType || !governingBodyName) {
+    return { exists: false, message: null };
+  }
+  const params = new URLSearchParams({
+    state_id: stateCode,
+    district_id: districtCode,
+    governing_body_type: governingBodyType,
+    governing_body_name: governingBodyName
+  });
+  try {
+    const response = await fetch(`${CHECK_MUNICIPAL_BODY_URL}?${params.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+    if (!response.ok) return { exists: false, message: null };
+    const body = await response.json();
+    return {
+      exists: Boolean(body?.exists),
+      message: body?.message || null
+    };
+  } catch {
+    return { exists: false, message: null };
+  }
+}
 
 const GENERIC_ERROR = 'Unable to complete registration. Please try again.';
 

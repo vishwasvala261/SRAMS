@@ -31,6 +31,10 @@ logger = logging.getLogger("srams.registration")
 
 ADMIN_ACCOUNTS_PER_DEPARTMENT = 4
 MAX_TRANSACTION_ATTEMPTS = 3
+DUPLICATE_MUNICIPAL_BODY_MESSAGE = (
+    "This municipal body is already registered with SRAMS. "
+    "Please contact the existing registered department if you require assistance."
+)
 
 
 class RegistrationError(Exception):
@@ -208,6 +212,7 @@ class RegistrationService:
                     district_name=jurisdiction["district_name"],
                     governing_body_id=jurisdiction["governing_body_id"],
                     governing_body_name=jurisdiction["governing_body_name"],
+                    governing_body_name_key=normalize_name_key(jurisdiction["governing_body_name"]),
                     governing_body_type=jurisdiction["governing_body_type"],
                     password_hash=password_hash,
                     status="ACTIVE",
@@ -255,23 +260,74 @@ class RegistrationService:
         return admins
 
     # -------------------------------------------------------------------- helpers
+    def is_municipal_body_registered(
+        self,
+        state_id: str,
+        district_id: str,
+        governing_body_type: str,
+        governing_body_name: str,
+    ) -> bool:
+        if not self._db.is_configured:
+            return False
+        state_code = (state_id or "").strip().upper()
+        district_code = (district_id or "").strip()
+        body_type = (governing_body_type or "").strip().upper()
+        body_name_key = normalize_name_key(governing_body_name or "")
+        if not (state_code and district_code and body_type and body_name_key):
+            return False
+
+        with self._db.session() as session:
+            existing = session.execute(
+                select(Department.id).where(
+                    (Department.state_code == state_code)
+                    & (Department.district_id == district_code)
+                    & (Department.governing_body_type == body_type)
+                    & (Department.governing_body_name_key == body_name_key)
+                ).limit(1)
+            ).scalar_one_or_none()
+            return existing is not None
+
     def _raise_if_duplicate(self, values, jurisdiction, session=None) -> None:
+        body_name_key = normalize_name_key(jurisdiction["governing_body_name"])
+        dept_name_key = normalize_name_key(values["department_name"])
+
         def check(sess):
             rows = sess.execute(
-                select(Department.official_email, Department.governing_body_id, Department.department_name_key)
-                .where(
+                select(
+                    Department.official_email,
+                    Department.state_code,
+                    Department.district_id,
+                    Department.governing_body_type,
+                    Department.governing_body_name_key,
+                ).where(
                     or_(
                         Department.official_email == values["official_email"],
+                        (
+                            (Department.state_code == jurisdiction["state_code"])
+                            & (Department.district_id == jurisdiction["district_id"])
+                            & (Department.governing_body_type == jurisdiction["governing_body_type"])
+                            & (Department.governing_body_name_key == body_name_key)
+                        ),
                         (Department.governing_body_id == jurisdiction["governing_body_id"])
-                        & (Department.department_name_key == normalize_name_key(values["department_name"])),
+                        & (Department.department_name_key == dept_name_key),
                     )
                 )
             ).all()
-            for email, _body, _key in rows:
+            for email, s_code, d_id, b_type, b_key in rows:
                 if email == values["official_email"]:
                     raise DuplicateDepartment(
                         "A department is already registered with this official email address.",
                         fields={"official_email": "This email address is already registered."},
+                    )
+                if (
+                    s_code == jurisdiction["state_code"]
+                    and d_id == jurisdiction["district_id"]
+                    and b_type == jurisdiction["governing_body_type"]
+                    and b_key == body_name_key
+                ):
+                    raise DuplicateDepartment(
+                        DUPLICATE_MUNICIPAL_BODY_MESSAGE,
+                        fields={"governing_body_id": DUPLICATE_MUNICIPAL_BODY_MESSAGE},
                     )
             if rows:
                 raise DuplicateDepartment(

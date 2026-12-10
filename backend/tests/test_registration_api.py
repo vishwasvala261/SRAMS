@@ -358,7 +358,8 @@ def test_database_enforces_unique_department_id(database):
             department_id="MHPN071201", department_name="X Dept", department_name_key=key,
             department_head="Head", official_email=email, contact_number="9000000000",
             state_code="27", state_name="Maharashtra", district_id="490", district_name="Pune",
-            governing_body_id=key, governing_body_name="Body", governing_body_type="MUNICIPAL_CORPORATION",
+            governing_body_id=key, governing_body_name="Body", governing_body_name_key=key,
+            governing_body_type="MUNICIPAL_CORPORATION",
             password_hash="x",
         )
 
@@ -368,3 +369,97 @@ def test_database_enforces_unique_department_id(database):
         s.add(make("b@x.in", "k2"))
         with pytest.raises(IntegrityError):
             s.commit()
+
+
+def test_duplicate_municipal_body_rules_and_check_endpoint(app, client):
+    directory_service = app.extensions["srams"]["directory"]
+    # Extend the fake directory with multiple body types in District X (490) and District Y (491)
+    orig_get_districts = directory_service.get_districts
+    orig_get_bodies = directory_service.get_governing_bodies
+
+    def custom_districts(state_id):
+        res = orig_get_districts(state_id)
+        if state_id == "27":
+            items = list(res.get("items", []))
+            if not any(d["code"] == "491" for d in items):
+                items.append({"code": "491", "name": "District Y"})
+            return {"items": items, "meta": res.get("meta", {})}
+        return res
+
+    def custom_bodies(district_id, body_type, state_id=None):
+        if district_id == "490" and body_type == "MUNICIPAL_CORPORATION":
+            return {"items": [{"code": "MCORP-X", "name": "Municipal Corporation X"}], "meta": {"source": "live"}}
+        if district_id == "490" and body_type == "MUNICIPAL_COUNCIL":
+            return {"items": [{"code": "MCOUN-X", "name": "Municipal Council X"}], "meta": {"source": "live"}}
+        if district_id == "490" and body_type == "NAGAR_PANCHAYAT":
+            return {"items": [{"code": "NP-Y", "name": "Nagar Panchayat Y"}], "meta": {"source": "live"}}
+        if district_id == "491" and body_type == "MUNICIPAL_CORPORATION":
+            return {"items": [{"code": "MCORP-X-491", "name": "Municipal Corporation X"}], "meta": {"source": "live"}}
+        return orig_get_bodies(district_id, body_type, state_id=state_id)
+
+    directory_service.get_districts = custom_districts
+    directory_service.get_governing_bodies = custom_bodies
+
+    def reg_payload(district_id, body_type, body_id, dept_name, email):
+        return {
+            "state_id": "27",
+            "district_id": district_id,
+            "governing_body_type": body_type,
+            "governing_body_id": body_id,
+            "department_name": dept_name,
+            "department_head": "Head Officer",
+            "official_email": email,
+            "contact_number": "9876543210",
+            "password": "Password@123",
+            "confirm_password": "Password@123",
+        }
+
+    # 1. Register Municipal Corporation X in District X -> allowed
+    r1 = client.post("/api/departments/register", json=reg_payload("490", "MUNICIPAL_CORPORATION", "MCORP-X", "Roads Dept 1", "r1@gov.in"))
+    assert r1.status_code == 201
+
+    # Check endpoint reports exists=True
+    chk = client.get("/api/departments/check-municipal-body?state_id=27&district_id=490&governing_body_type=MUNICIPAL_CORPORATION&governing_body_name=%20municipal%20corporation%20x%20")
+    assert chk.status_code == 200
+    assert chk.get_json()["exists"] is True
+    assert "already registered with SRAMS" in chk.get_json()["message"]
+
+    # 2. Register Municipal Corporation X again in District X -> blocked (409)
+    r2 = client.post("/api/departments/register", json=reg_payload("490", "MUNICIPAL_CORPORATION", "MCORP-X", "Roads Dept 2", "r2@gov.in"))
+    assert r2.status_code == 409
+    assert "already registered with SRAMS" in r2.get_json()["error"]["message"]
+
+    # 3. Register Municipal Council X in District X -> allowed
+    r3 = client.post("/api/departments/register", json=reg_payload("490", "MUNICIPAL_COUNCIL", "MCOUN-X", "Council Roads 1", "r3@gov.in"))
+    assert r3.status_code == 201
+
+    # 4. Register Municipal Council X again in District X -> blocked
+    r4 = client.post("/api/departments/register", json=reg_payload("490", "MUNICIPAL_COUNCIL", "MCOUN-X", "Council Roads 2", "r4@gov.in"))
+    assert r4.status_code == 409
+
+    # 5. Register Nagar Panchayat Y in District X -> allowed
+    r5 = client.post("/api/departments/register", json=reg_payload("490", "NAGAR_PANCHAYAT", "NP-Y", "NP Roads 1", "r5@gov.in"))
+    assert r5.status_code == 201
+
+    # 6. Register Municipal Corporation X in another district (491) -> allowed
+    r6 = client.post("/api/departments/register", json=reg_payload("491", "MUNICIPAL_CORPORATION", "MCORP-X-491", "Dist Y Roads", "r6@gov.in"))
+    assert r6.status_code == 201
+
+
+def test_concurrent_municipal_body_registration_only_one_succeeds(app):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def submit(idx):
+        with app.test_client() as c:
+            return c.post(
+                "/api/departments/register",
+                json=make_payload(
+                    department_name=f"Concurrent Dept {idx}",
+                    official_email=f"concurrent{idx}@gov.in",
+                ),
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(submit, [1, 2]))
+
+    assert sorted(statuses) == [201, 409]

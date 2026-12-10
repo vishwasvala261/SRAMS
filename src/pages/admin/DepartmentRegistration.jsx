@@ -14,7 +14,10 @@ import {
   fetchGoverningBodyTypes,
   fetchStates
 } from '../../services/locationService.js';
-import { registerDepartment } from '../../services/registrationService.js';
+import {
+  checkMunicipalBodyAvailability,
+  registerDepartment
+} from '../../services/registrationService.js';
 
 const WIZARD_STEPS = [
   {
@@ -396,6 +399,20 @@ export default function DepartmentRegistration() {
       }
       return nextErrors;
     });
+
+    if (field === 'governingBodyName') {
+      const nextJurisdiction = applyJurisdictionSelection(formData.jurisdiction, field, option);
+      checkMunicipalBodyAvailability(nextJurisdiction).then(({ exists, message }) => {
+        if (exists) {
+          setErrors((prev) => ({
+            ...prev,
+            governingBodyName:
+              message ||
+              'This municipal body is already registered with SRAMS. Please contact the existing registered department if you require assistance.'
+          }));
+        }
+      });
+    }
   };
 
   const handleDepartmentChange = (field, value) => {
@@ -432,11 +449,24 @@ export default function DepartmentRegistration() {
     return Object.keys(stepErrors).length === 0;
   };
 
-  const handleNext = () => {
-    if (validateStep(currentStep)) {
-      setCurrentStep((prev) => Math.min(prev + 1, 3));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleNext = async () => {
+    if (!validateStep(currentStep)) {
+      return;
     }
+    if (currentStep === 1) {
+      const { exists, message } = await checkMunicipalBodyAvailability(formData.jurisdiction);
+      if (exists) {
+        setErrors((prev) => ({
+          ...prev,
+          governingBodyName:
+            message ||
+            'This municipal body is already registered with SRAMS. Please contact the existing registered department if you require assistance.'
+        }));
+        return;
+      }
+    }
+    setCurrentStep((prev) => Math.min(prev + 1, 3));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handlePrevious = () => {

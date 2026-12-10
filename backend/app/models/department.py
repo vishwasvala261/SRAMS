@@ -18,6 +18,14 @@ class Department(Base):
         UniqueConstraint(
             "governing_body_id", "department_name_key", name="uq_departments_body_name"
         ),
+        # A municipal body can only be registered once per state, district, and body type.
+        UniqueConstraint(
+            "state_code",
+            "district_id",
+            "governing_body_type",
+            "governing_body_name_key",
+            name="uq_departments_municipal_body",
+        ),
         Index("ix_departments_state_district", "state_code", "district_id"),
         {"mysql_charset": "utf8mb4", "mysql_engine": "InnoDB"},
     )
@@ -36,6 +44,7 @@ class Department(Base):
     district_name: Mapped[str] = mapped_column(String(100), nullable=False)
     governing_body_id: Mapped[str] = mapped_column(String(32), nullable=False)
     governing_body_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    governing_body_name_key: Mapped[str] = mapped_column(String(200), nullable=False)
     governing_body_type: Mapped[str] = mapped_column(String(40), nullable=False)
 
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
