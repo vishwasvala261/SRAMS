@@ -72,6 +72,15 @@ export default function Navbar({ selectedRoleTitle }) {
                 </li>
                 <li>
                   <RouteLink
+                    to="/gis"
+                    className={pathname === '/gis' ? 'is-active-link' : ''}
+                    onClick={closeMenu}
+                  >
+                    National GIS
+                  </RouteLink>
+                </li>
+                <li>
+                  <RouteLink
                     to="/admin/register"
                     className={pathname === '/admin/register' ? 'is-active-link' : ''}
                     onClick={closeMenu}

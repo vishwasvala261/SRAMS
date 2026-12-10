@@ -1,9 +1,13 @@
 /**
- * Administration Authentication API Client.
- *
- * Uses HTTP-only server-side session cookies (`credentials: 'include'`).
- * Never stores passwords, tokens, or user identity in localStorage or sessionStorage.
+ * Administration Authentication API Client (cookie + CSRF for web portal)
+ * AND re-exported `srams-gis` Bearer-token staff auth helpers for standalone GIS workflows.
  */
+import {
+  AUTH_ROLE_CAPABILITIES,
+  defaultAuthClient,
+} from '../../srams-gis/core/authClient.ts';
+
+export { AUTH_ROLE_CAPABILITIES };
 
 const AUTH_BASE = '/api/auth';
 const REQUEST_TIMEOUT_MS = 15000;
@@ -16,16 +20,25 @@ let inflightMePromise = null;
 const LOGIN_FIELD_MAP = {
   department_id: 'departmentId',
   administration_id: 'administrationId',
-  password: 'password'
+  password: 'password',
 };
 
 export class AuthApiError extends Error {
-  constructor(message, { status = 0, code = 'AUTH_ERROR', fieldErrors = {} } = {}) {
+  constructor(message, optionsOrStatus = {}, codeArg = 'AUTH_ERROR', fieldsArg = undefined) {
     super(message);
     this.name = 'AuthApiError';
-    this.status = status;
-    this.code = code;
-    this.fieldErrors = fieldErrors;
+    if (typeof optionsOrStatus === 'object' && optionsOrStatus !== null) {
+      const { status = 0, code = 'AUTH_ERROR', fieldErrors = {}, fields = {} } = optionsOrStatus;
+      this.status = status;
+      this.code = code;
+      this.fieldErrors = fieldErrors;
+      this.fields = Object.keys(fields).length ? fields : fieldErrors;
+    } else {
+      this.status = Number(optionsOrStatus) || 0;
+      this.code = codeArg;
+      this.fields = fieldsArg || {};
+      this.fieldErrors = fieldsArg || {};
+    }
   }
 }
 
@@ -60,7 +73,7 @@ async function authFetch(url, options = {}) {
     return await fetch(url, {
       ...options,
       credentials: 'include',
-      signal: controller.signal
+      signal: controller.signal,
     });
   } finally {
     globalThis.clearTimeout(timerId);
@@ -74,13 +87,13 @@ export async function loginAdministrator({ departmentId, administrationId, passw
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Accept: 'application/json'
+        Accept: 'application/json',
       },
       body: JSON.stringify({
         department_id: departmentId.trim().toUpperCase(),
         administration_id: administrationId.trim().toUpperCase(),
-        password
-      })
+        password,
+      }),
     });
   } catch {
     throw new AuthApiError(GENERIC_LOGIN_ERROR);
@@ -101,14 +114,14 @@ export async function loginAdministrator({ departmentId, administrationId, passw
     throw new AuthApiError(message, {
       status: response.status,
       code: body?.error?.code || 'AUTH_FAILED',
-      fieldErrors: mapFieldErrors(body?.error?.fields)
+      fieldErrors: mapFieldErrors(body?.error?.fields),
     });
   }
 
   activeCsrfToken = typeof body.csrf_token === 'string' ? body.csrf_token : '';
   return {
     user: body.user,
-    session: body.session || null
+    session: body.session || null,
   };
 }
 
@@ -122,7 +135,7 @@ export async function fetchAuthenticatedAdmin() {
     try {
       response = await authFetch(`${AUTH_BASE}/me`, {
         method: 'GET',
-        headers: { Accept: 'application/json' }
+        headers: { Accept: 'application/json' },
       });
     } catch {
       return null;
@@ -148,7 +161,7 @@ export async function fetchAuthenticatedAdmin() {
     activeCsrfToken = typeof body.csrf_token === 'string' ? body.csrf_token : '';
     return {
       user: body.user,
-      session: body.session || null
+      session: body.session || null,
     };
   })();
 
@@ -168,9 +181,27 @@ export async function logoutAdministrator() {
   try {
     await authFetch(`${AUTH_BASE}/logout`, {
       method: 'POST',
-      headers
+      headers,
     });
   } finally {
     activeCsrfToken = '';
   }
 }
+
+// Standalone `srams-gis` Bearer-token staff client methods preserved for `/gis` and SDK clients
+export const {
+  getStoredAuthSession,
+  getStoredAuthToken,
+  getStoredRoleType,
+  saveAuthSession,
+  clearAuthSession,
+  loginDepartmentAdmin,
+  loginCivilEngineer,
+  verifyCurrentSession,
+  verifyCurrentAdminSession,
+  logoutSession,
+  logoutDepartmentAdmin,
+  listCivilEngineers,
+  createCivilEngineer,
+  updateCivilEngineerStatus,
+} = defaultAuthClient;

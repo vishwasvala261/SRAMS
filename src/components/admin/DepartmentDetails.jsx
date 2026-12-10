@@ -15,9 +15,9 @@ export default function DepartmentDetails({ data, errors, onChange }) {
         </div>
       </div>
 
-      <div className="row g-3 g-md-4">
+      <div className="reg-form-grid">
         {/* Department Name */}
-        <div className="col-12 form-field">
+        <div className="form-field form-field-full">
           <label htmlFor="reg-dept-name" className="form-label">
             Department Name <span className="required-mark">*</span>
           </label>
@@ -46,7 +46,7 @@ export default function DepartmentDetails({ data, errors, onChange }) {
         </div>
 
         {/* Department Head Officer */}
-        <div className="col-12 col-md-6 form-field">
+        <div className="form-field">
           <label htmlFor="reg-head-officer" className="form-label">
             Department Head Officer <span className="required-mark">*</span>
           </label>
@@ -73,7 +73,7 @@ export default function DepartmentDetails({ data, errors, onChange }) {
         </div>
 
         {/* Department Contact Number */}
-        <div className="col-12 col-md-6 form-field">
+        <div className="form-field">
           <label htmlFor="reg-contact-number" className="form-label">
             Department Contact Number <span className="required-mark">*</span>
           </label>
@@ -102,7 +102,7 @@ export default function DepartmentDetails({ data, errors, onChange }) {
         </div>
 
         {/* Official Email Address */}
-        <div className="col-12 form-field">
+        <div className="form-field form-field-full">
           <label htmlFor="reg-official-email" className="form-label">
             Official Email Address <span className="required-mark">*</span>
           </label>

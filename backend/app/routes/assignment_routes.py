@@ -52,8 +52,9 @@ def _road_lookup():
 @bp.get("/api/admin/roads/lookup")
 @require_admin_auth
 def lookup_road_by_id():
+    auth_user = g.admin_auth["user"]
     road_id = request.args.get("road_id", "")
-    result = _road_lookup().lookup_road(road_id)
+    result = _road_lookup().lookup_road(road_id, auth_user=auth_user)
     return _json_no_store({"success": True, **result}, status=200)
 
 

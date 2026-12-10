@@ -35,7 +35,7 @@ export default function JurisdictionDetails({
 
   return (
     <div className="reg-step-panel">
-      <div className="reg-panel-header">gi
+      <div className="reg-panel-header">
         <div>
           <span className="reg-panel-eyebrow">Step 1 of 3 &mdash; Administrative Boundary</span>
           <h2 className="reg-panel-title">Jurisdiction Details</h2>
@@ -46,9 +46,9 @@ export default function JurisdictionDetails({
         </div>
       </div>
 
-      <div className="row g-3 g-md-4">
+      <div className="reg-form-grid">
         {/* Dropdown 1: State */}
-        <div className="col-12 col-md-6 form-field">
+        <div className="form-field">
           <label htmlFor="reg-state" className="form-label">
             State <span className="required-mark">*</span>
           </label>
@@ -90,7 +90,7 @@ export default function JurisdictionDetails({
         </div>
 
         {/* Dropdown 2: District */}
-        <div className="col-12 col-md-6 form-field">
+        <div className="form-field">
           <label htmlFor="reg-district" className="form-label">
             District <span className="required-mark">*</span>
           </label>
@@ -134,7 +134,7 @@ export default function JurisdictionDetails({
         </div>
 
         {/* Dropdown 3: Governing Body Type */}
-        <div className="col-12 col-md-6 form-field">
+        <div className="form-field">
           <label htmlFor="reg-body-type" className="form-label">
             Governing Body Type <span className="required-mark">*</span>
           </label>
@@ -176,7 +176,7 @@ export default function JurisdictionDetails({
         </div>
 
         {/* Dropdown 4: Governing Body Name */}
-        <div className="col-12 col-md-6 form-field">
+        <div className="form-field">
           <label htmlFor="reg-body-name" className="form-label">
             Governing Body Name <span className="required-mark">*</span>
           </label>

@@ -325,6 +325,7 @@ export default function HomePage() {
                 <li><a href="#features">Core Features</a></li>
                 <li><a href="#workflow">How SRAMS Works</a></li>
                 <li><a href="#login-as">Login As Portal</a></li>
+                <li><RouteLink to="/gis">National GIS Map</RouteLink></li>
                 <li><RouteLink to="/admin/register">Department Registration</RouteLink></li>
               </ul>
             </div>

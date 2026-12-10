@@ -1,7 +1,12 @@
 """Database engine/session management (SQLAlchemy 2.x)."""
 
+import os
+import sys
 from contextlib import contextmanager
 from typing import Dict, Iterator, Optional
+
+if sys.platform == "win32":
+    os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT_RUNTIME", "1")
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine

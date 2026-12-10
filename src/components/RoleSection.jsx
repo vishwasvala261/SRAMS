@@ -13,8 +13,8 @@ const USER_ROLES = [
     responsibilities: [
       'Road network registry & ward allocation',
       'System activity & workflow oversight',
-      'Maintenance budget & work-order review'
-    ]
+      'Maintenance budget & work-order review',
+    ],
   },
   {
     id: 'engineer',
@@ -26,8 +26,8 @@ const USER_ROLES = [
     responsibilities: [
       'Field inspection & survey data logging',
       'AI defect verification & health scoring',
-      'Repair scheduling & technical execution'
-    ]
+      'Repair scheduling & technical execution',
+    ],
   },
   {
     id: 'citizen',
@@ -39,12 +39,12 @@ const USER_ROLES = [
     responsibilities: [
       'Submit geotagged road damage reports',
       'Upload site photographs for review',
-      'Track complaint resolution updates'
-    ]
-  }
+      'Track complaint resolution updates',
+    ],
+  },
 ];
 
-export default function RoleSection({ selectedRole, onSelectRole }) {
+export default function RoleSection({ selectedRole }) {
   const activeRoleObj = USER_ROLES.find((role) => role.id === selectedRole);
 
   return (
@@ -100,13 +100,9 @@ export default function RoleSection({ selectedRole, onSelectRole }) {
                       Login as {role.shortLabel}
                     </RouteLink>
                   ) : (
-                    <button
-                      type="button"
-                      className={`btn role-btn mt-auto ${isSelected ? 'btn-teal' : 'btn-primary'}`}
-                      onClick={() => onSelectRole(role)}
-                    >
-                      {isSelected ? `Selected: ${role.shortLabel}` : `Login as ${role.shortLabel}`}
-                    </button>
+                    <RouteLink to="/gis" className="btn btn-teal role-btn mt-auto">
+                      Open Public GIS &amp; Reporting
+                    </RouteLink>
                   )}
                 </article>
               </div>

@@ -4700,3 +4700,257 @@
     grid-template-columns: 1fr;
   }
 }
+
+
+/* ==========================================================================
+   Integrated GIS-First Administrator Workspace Styles
+   ========================================================================== */
+
+.srams-primary-workspace-grid.srams-gis-primary-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+  height: auto;
+  min-height: 600px;
+  align-items: stretch;
+}
+
+.srams-priority-table .col-road-name {
+  width: 42%;
+}
+
+.srams-priority-table .col-road-priority {
+  width: 28%;
+}
+
+.srams-priority-table .col-road-condition {
+  width: 30%;
+  white-space: nowrap;
+}
+
+.srams-primary-workspace-grid.srams-gis-primary-grid.is-priority-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.srams-workspace-header-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.srams-workspace-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.srams-workspace-jurisdiction-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background-color: var(--accent-primary-soft);
+  color: var(--accent-primary-text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.srams-priority-scope-note {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.srams-map-canvas.srams-gis-map-host {
+  display: block;
+  flex: 1;
+  min-height: 560px;
+  height: auto;
+  padding: 0.75rem;
+  background-color: var(--bg-page);
+  overflow: visible;
+}
+
+.srams-gis-map-host .srams-gis-workspace {
+  width: 100%;
+}
+
+.srams-gis-map-host .gis-workspace-grid {
+  grid-template-columns: 300px minmax(0, 1fr);
+}
+
+.srams-gis-map-host .gis-leaflet-container {
+  height: 520px;
+  min-height: 460px;
+}
+
+.srams-summary-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.srams-gis-condition-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.srams-cond-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.srams-cond-chip.is-good {
+  background-color: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.srams-cond-chip.is-fair {
+  background-color: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.srams-cond-chip.is-poor {
+  background-color: #fee2e2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+
+.srams-cond-chip.is-unassessed {
+  background-color: var(--bg-alt);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.srams-drawer-road-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.srams-drawer-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.srams-drawer-dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-alt);
+}
+
+.srams-drawer-dl dt {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  margin-bottom: 0.15rem;
+}
+
+.srams-drawer-dl dd {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.srams-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.srams-drawer-history h3 {
+  margin: 0 0 0.55rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-heading);
+}
+
+.srams-drawer-empty-note {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--text-muted);
+}
+
+.srams-drawer-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.srams-drawer-history-list li {
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-alt);
+  font-size: 0.81rem;
+  color: var(--text-primary);
+}
+
+.srams-drawer-history-list li p {
+  margin: 0.35rem 0 0;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1199.98px) {
+  .srams-primary-workspace-grid.srams-gis-primary-grid {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .srams-gis-map-host .gis-workspace-grid {
+    grid-template-columns: 270px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 959.98px) {
+  .srams-gis-map-host .gis-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .srams-gis-map-host .gis-leaflet-container {
+    height: 400px;
+    min-height: 360px;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .srams-map-canvas.srams-gis-map-host {
+    padding: 0.5rem;
+    min-height: 440px;
+  }
+
+  .srams-drawer-dl {
+    grid-template-columns: 1fr;
+  }
+}

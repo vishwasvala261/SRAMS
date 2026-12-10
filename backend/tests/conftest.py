@@ -7,9 +7,13 @@ The test database is wiped between tests, so NEVER point it at srams_db.
 """
 
 import os
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+
+if sys.platform == "win32":
+    os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT_RUNTIME", "1")
 
 import pytest
 from sqlalchemy import text
@@ -111,6 +115,8 @@ def database():
             "admin_sessions",
             "engineers",
             "engineer_sequence_counters",
+            "revoked_auth_tokens",
+            "civil_engineers",
             "administrators",
             "departments",
             "department_id_counters",

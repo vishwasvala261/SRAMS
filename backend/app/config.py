@@ -1,48 +1,101 @@
-"""Application configuration. All secrets come from environment variables / backend/.env."""
+"""Application configuration. All secrets come from process env or external .env."""
 
 import os
 import secrets
+import sys
 from dataclasses import dataclass, field
 from datetime import timedelta
+from pathlib import Path
 from typing import Dict, Optional, Set
+
+# On Windows (e.g. under Smart App Control), disable SQLAlchemy's unsigned Cython
+# extension probe before importing sqlalchemy so it runs cleanly in pure Python.
+if sys.platform == "win32":
+    os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT_RUNTIME", "1")
 
 from dotenv import load_dotenv
 from sqlalchemy.engine import URL, make_url
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
+EXTERNAL_ENV_PATH = Path(r"D:\Siddhant_SY_VIT\EDI_1\env\.env")
 
-# Load backend/.env if present (never committed; see .env.example).
-# `interpolate=False` ensures `$` characters in passwords/keys are kept literally.
-_ENV_PATH = os.path.join(BACKEND_DIR, ".env")
-load_dotenv(_ENV_PATH, interpolate=False, override=True)
-if os.path.isfile(_ENV_PATH):
-    with open(_ENV_PATH, "r", encoding="utf-8-sig") as _fh:
-        for _line in _fh:
-            _stripped = _line.rstrip("\r\n")
-            if _stripped.startswith("DB_PASSWORD="):
-                os.environ["DB_PASSWORD"] = _stripped.split("=", 1)[1]
-            elif _stripped.startswith("SECRET_KEY="):
-                os.environ["SECRET_KEY"] = _stripped.split("=", 1)[1]
+# Load the external SRAMS .env before database initialization;
+# existing process environment variables always take precedence (override=False).
+load_dotenv(dotenv_path=Path(r"D:\Siddhant_SY_VIT\EDI_1\env\.env"), override=False)
 
 
-def build_database_url() -> Optional[URL]:
-    """Build the MySQL URL from DB_* variables. Returns None when not configured."""
-    explicit = os.environ.get("DATABASE_URL", "").strip()
-    if explicit:
-        return make_url(explicit)
+def _is_truthy(raw: str, default: bool = True) -> bool:
+    val = str(raw or "").strip().lower()
+    if not val:
+        return default
+    return val not in {"0", "false", "no", "off", "disabled"}
 
-    user = os.environ.get("DB_USER", "").strip()
+
+def _build_mysql_url_from_vars(
+    user_var: str,
+    password_var: str,
+    host_var: str,
+    port_var: str,
+    name_var: str,
+    *,
+    fallback_host: str = "127.0.0.1",
+    fallback_port: str = "3306",
+    fallback_name: str = "srams_db",
+) -> Optional[URL]:
+    user = os.environ.get(user_var, "").strip()
     if not user:
         return None
+    host = os.environ.get(host_var, "").strip() or fallback_host
+    port_text = os.environ.get(port_var, "").strip() or fallback_port
+    database = os.environ.get(name_var, "").strip() or fallback_name
     return URL.create(
         drivername="mysql+pymysql",
         username=user,
-        password=os.environ.get("DB_PASSWORD", ""),
-        host=os.environ.get("DB_HOST", "127.0.0.1").strip(),
-        port=int(os.environ.get("DB_PORT", "3306")),
-        database=os.environ.get("DB_NAME", "srams_db").strip(),
+        password=os.environ.get(password_var, ""),
+        host=host,
+        port=int(port_text),
+        database=database,
         query={"charset": "utf8mb4"},
+    )
+
+
+def build_database_url() -> Optional[URL]:
+    """Build the runtime MySQL URL (`DB_*`, e.g. `srams_app`). Returns None when unconfigured."""
+    explicit = os.environ.get("DATABASE_URL", "").strip()
+    if explicit:
+        return make_url(explicit)
+    return _build_mysql_url_from_vars(
+        "DB_USER",
+        "DB_PASSWORD",
+        "DB_HOST",
+        "DB_PORT",
+        "DB_NAME",
+    )
+
+
+def build_migration_database_url() -> Optional[URL]:
+    """
+    Build the temporary DDL/migration MySQL URL (`DB_MIGRATION_*`, e.g. `srams_migrator`).
+    Returns None when disabled (`DB_MIGRATION_ENABLED=false`) or unconfigured.
+    Never overrides or alters `build_database_url()`.
+    """
+    if not _is_truthy(os.environ.get("DB_MIGRATION_ENABLED", ""), default=True):
+        return None
+
+    explicit = os.environ.get("DB_MIGRATION_URL", "").strip()
+    if explicit:
+        return make_url(explicit)
+
+    return _build_mysql_url_from_vars(
+        "DB_MIGRATION_USER",
+        "DB_MIGRATION_PASSWORD",
+        "DB_MIGRATION_HOST",
+        "DB_MIGRATION_PORT",
+        "DB_MIGRATION_NAME",
+        fallback_host=os.environ.get("DB_HOST", "127.0.0.1").strip() or "127.0.0.1",
+        fallback_port=os.environ.get("DB_PORT", "3306").strip() or "3306",
+        fallback_name=os.environ.get("DB_NAME", "srams_db").strip() or "srams_db",
     )
 
 
@@ -55,7 +108,11 @@ def build_database_connect_args() -> Dict[str, object]:
 
 
 def _resolve_secret_key() -> str:
-    configured = os.environ.get("SECRET_KEY", "").strip()
+    configured = (
+        os.environ.get("SECRET_KEY", "").strip()
+        or os.environ.get("FLASK_SECRET_KEY", "").strip()
+        or os.environ.get("SRAMS_AUTH_SECRET", "").strip()
+    )
     if configured:
         return configured
     if os.environ.get("FLASK_ENV", "").strip().lower() == "production":
@@ -68,6 +125,7 @@ def _resolve_secret_key() -> str:
 class Config:
     database_url: object = None
     database_connect_args: Dict[str, object] = field(default_factory=dict)
+    migration_database_url: object = None
     secret_key: str = field(default_factory=_resolve_secret_key)
     session_cookie_name: str = "srams_admin_session"
     session_cookie_httponly: bool = True
@@ -78,19 +136,42 @@ class Config:
         default_factory=lambda: {
             "http://127.0.0.1:5173",
             "http://localhost:5173",
+            "http://127.0.0.1:5174",
+            "http://localhost:5174",
             "http://127.0.0.1:5000",
             "http://localhost:5000",
         }
     )
-    max_content_length: int = 32 * 1024 * 1024  # supports multipart inspection photo uploads
-    max_photo_size_bytes: int = 5 * 1024 * 1024  # 5 MB per photograph
+    max_content_length: int = 32 * 1024 * 1024  # allow multipart inspection & report uploads
+    max_image_upload_bytes: int = 10 * 1024 * 1024  # strict image upload guard for GIS citizen reports
+    max_photo_size_bytes: int = 5 * 1024 * 1024  # 5 MB per inspection photograph
     max_photos_per_inspection: int = 20
     inspection_upload_dir: str = field(
         default_factory=lambda: os.path.join(BACKEND_DIR, "storage", "inspections")
     )
+    registration_max_content_length: int = 16 * 1024  # registration payloads are tiny
+    rate_limit_enabled: bool = True
+    allow_public_department_registration: bool = True
+    registration_bootstrap_token: str = ""
     vite_dev_origin: str = "http://127.0.0.1:5173"
     road_lookup_api_url: str = ""
+    # Hashing is the only place the plaintext password is ever handled.
     password_hash_method: str = "scrypt"
+    # Timed bearer-token signing key (read from env in production; CSPRNG per-process otherwise)
+    auth_secret_key: str = field(default_factory=_resolve_secret_key)
+    auth_token_max_age_seconds: int = 8 * 3600
+
+    # National GIS defaults (all bulk data/cache stored on D: when configured)
+    gis_data_dir: str = "D:/SRAMS_DATA"
+    gis_pbf_path: str = "D:/SRAMS_DATA/osm/india-latest.osm.pbf"
+    gis_pbf_url: str = "https://download.geofabrik.de/asia/india/india-latest.osm.pbf"
+    gis_max_segment_length_m: float = 100.0
+    gis_mysql_data_directory: str = ""
+    gis_tile_cache_seconds: int = 300
+    gis_privacy_storage_dir: str = "D:/SRAMS_DATA/uploads"
+    gis_gps_max_accuracy_m: float = 50.0
+    gis_gps_match_max_distance_m: float = 35.0
+    gis_duplicate_radius_m: float = 25.0
 
     @property
     def permanent_session_lifetime(self) -> timedelta:
@@ -111,6 +192,7 @@ class Config:
         cfg = cls(
             database_url=build_database_url(),
             database_connect_args=build_database_connect_args(),
+            migration_database_url=build_migration_database_url(),
             secret_key=_resolve_secret_key(),
             session_cookie_secure=cookie_secure,
             session_ttl_seconds=max(60, ttl),
@@ -123,4 +205,36 @@ class Config:
         cfg.allowed_origins |= extra
         cfg.vite_dev_origin = os.environ.get("VITE_DEV_ORIGIN", cfg.vite_dev_origin)
         cfg.road_lookup_api_url = os.environ.get("ROAD_LOOKUP_API_URL", "").strip()
+        cfg.gis_data_dir = os.environ.get("GIS_DATA_DIR", cfg.gis_data_dir)
+        cfg.gis_pbf_path = os.environ.get("GIS_PBF_PATH", cfg.gis_pbf_path)
+        cfg.gis_pbf_url = os.environ.get("GIS_PBF_URL", cfg.gis_pbf_url)
+        cfg.gis_max_segment_length_m = float(
+            os.environ.get("GIS_MAX_SEGMENT_LENGTH_M", str(cfg.gis_max_segment_length_m))
+        )
+        cfg.gis_mysql_data_directory = os.environ.get(
+            "GIS_MYSQL_DATA_DIRECTORY", cfg.gis_mysql_data_directory
+        ).strip()
+        cfg.gis_tile_cache_seconds = int(
+            os.environ.get("GIS_TILE_CACHE_SECONDS", str(cfg.gis_tile_cache_seconds))
+        )
+        cfg.gis_privacy_storage_dir = os.environ.get(
+            "GIS_PRIVACY_STORAGE_DIR", cfg.gis_privacy_storage_dir
+        )
+        cfg.gis_gps_max_accuracy_m = float(
+            os.environ.get("GIS_GPS_MAX_ACCURACY_M", str(cfg.gis_gps_max_accuracy_m))
+        )
+        cfg.gis_gps_match_max_distance_m = float(
+            os.environ.get("GIS_GPS_MATCH_MAX_DISTANCE_M", str(cfg.gis_gps_match_max_distance_m))
+        )
+        cfg.gis_duplicate_radius_m = float(
+            os.environ.get("GIS_DUPLICATE_RADIUS_M", str(cfg.gis_duplicate_radius_m))
+        )
+        cfg.rate_limit_enabled = _is_truthy(
+            os.environ.get("SRAMS_RATE_LIMIT_ENABLED", "true"), default=True
+        )
+        if _is_truthy(os.environ.get("SRAMS_RESTRICT_ADMIN_REGISTRATION", "false"), default=False):
+            cfg.allow_public_department_registration = False
+        cfg.registration_bootstrap_token = os.environ.get(
+            "SRAMS_REGISTRATION_BOOTSTRAP_TOKEN", ""
+        ).strip()
         return cfg

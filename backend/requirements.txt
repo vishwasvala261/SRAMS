@@ -1,8 +1,29 @@
+# SRAMS Backend & National GIS Dependencies
+# Note on Python 3.14 / Windows Application Control:
+# - SQLAlchemy is pinned to >=2.0.0,<2.1 because SQLAlchemy 2.1.x requires a compiled
+#   `_collections_cy` extension that may be blocked by Windows Application Control policies.
+# - `osmium` (PyOsmium) is optional and NOT pinned here for the same reason (`_osmium.pyd`
+#   is blocked by Windows Application Control); `app/gis/pbf_reader.py` uses `osmium` when
+#   permitted and otherwise runs an in-process streaming `google.protobuf` (upb) + `zlib` +
+#   NumPy PBF parser implementing `fileformat.proto` and `osmformat.proto`.
+
 flask>=3.0.0
 requests>=2.31.0
-sqlalchemy>=2.0.0
+sqlalchemy>=2.0.0,<2.1
 pymysql>=1.1.0
 cryptography>=42.0.0
 python-dotenv>=1.0.0
 pytest>=8.0.0
-Pillow>=10.0.0
+
+# National GIS & Vector Tile dependencies
+numpy>=1.26.0
+shapely>=2.0.0
+pyproj>=3.6.0
+pyogrio>=0.10.0
+geopandas>=1.0.0
+networkx>=3.0
+protobuf>=5.0.0
+mapbox-vector-tile>=2.0.0
+pyarrow>=18.0.0
+pillow>=10.0.0
+opencv-python-headless>=4.10.0,<5.0.0

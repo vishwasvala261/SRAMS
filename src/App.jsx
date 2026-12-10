@@ -4,6 +4,8 @@ import { AuthProvider } from './context/AuthContext.jsx';
 import { EngineerAuthProvider } from './context/EngineerAuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import HomePage from './pages/HomePage.jsx';
+import NationalGISPage from './pages/gis/NationalGISPage.jsx';
+import GisEngineerLogin from './pages/admin/EngineerLogin.jsx';
 import DepartmentRegistration from './pages/admin/DepartmentRegistration.jsx';
 import AdminLogin from './pages/admin/AdminLogin.jsx';
 import AdminPortal from './pages/admin/AdminPortal.jsx';
@@ -29,6 +31,14 @@ function AppRoutes() {
 
   if (pathname === '/') {
     return <HomePage />;
+  }
+
+  if (pathname === '/gis') {
+    return <NationalGISPage />;
+  }
+
+  if (pathname === '/gis/engineer-login') {
+    return <GisEngineerLogin />;
   }
 
   if (pathname === '/admin/register') {
@@ -189,6 +199,9 @@ function AppRoutes() {
               <div className="placeholder-actions">
                 <RouteLink to="/" className="btn btn-primary">
                   Go to SRAMS Homepage
+                </RouteLink>
+                <RouteLink to="/gis" className="btn btn-outline">
+                  National GIS Map
                 </RouteLink>
                 <RouteLink to="/admin/register" className="btn btn-outline">
                   Department Registration

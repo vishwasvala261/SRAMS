@@ -8,9 +8,23 @@ from .assignment import (
     InspectionAssignment,
     Notification,
 )
+from .auth_roles import CivilEngineer, RevokedAuthToken, RoadMaintenanceAction
 from .department import Department, DepartmentIdCounter
 from .engineer import Engineer, EngineerSequenceCounter
 from .engineer_session import EngineerSession
+from .gis import (
+    AdminRegion,
+    AiDetectionResult,
+    CitizenReport,
+    GisImportBatch,
+    GisSourceMapping,
+    ImagePrivacyRecord,
+    RoadAssessment,
+    RoadSegment,
+    RoadSegmentRelationship,
+    RoadSegmentSource,
+    RoadWayMetadata,
+)
 from .inspection import (
     Inspection,
     InspectionDamageType,
@@ -22,15 +36,22 @@ from .inspection import (
 __all__ = [
     "ASSIGNMENT_STATUS_COMPLETED",
     "ASSIGNMENT_STATUS_PENDING",
+    "AdminRegion",
     "AdminSession",
     "Administrator",
+    "AiDetectionResult",
     "AssignmentActivityHistory",
     "AssignmentIdCounter",
+    "CitizenReport",
+    "CivilEngineer",
     "Department",
     "DepartmentIdCounter",
     "Engineer",
     "EngineerSequenceCounter",
     "EngineerSession",
+    "GisImportBatch",
+    "GisSourceMapping",
+    "ImagePrivacyRecord",
     "Inspection",
     "InspectionAssignment",
     "InspectionDamageType",
@@ -40,4 +61,11 @@ __all__ = [
     "Notification",
     "ROLE_ADMIN",
     "ROLE_PRIMARY_ADMIN",
+    "RevokedAuthToken",
+    "RoadAssessment",
+    "RoadMaintenanceAction",
+    "RoadSegment",
+    "RoadSegmentRelationship",
+    "RoadSegmentSource",
+    "RoadWayMetadata",
 ]

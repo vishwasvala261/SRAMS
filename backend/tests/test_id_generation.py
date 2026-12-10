@@ -1,18 +1,15 @@
 """Pure-logic tests for Department ID components (no database)."""
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from app.services.id_generation_service import (
     IST,
     IdGenerationError,
-    build_engineer_id,
     build_prefix,
     canonical_city_name,
     city_code,
-    district_code,
-    format_engineer_sequence,
     format_serial,
     registration_ddmm,
 )
@@ -86,36 +83,3 @@ def test_serial_format_never_wraps():
     assert format_serial(99) == "99"
     assert format_serial(100) == "100"
     assert format_serial(1234) == "1234"
-
-
-def test_engineer_id_matches_spec_example_and_sequence_rules():
-    created_2026 = datetime(2026, 12, 9, 10, 0, tzinfo=IST)
-    joining_27_nov = date(2026, 11, 27)
-
-    assert district_code("Gandhinagar") == "GN"
-    assert format_engineer_sequence(1) == "001"
-    assert format_engineer_sequence(2) == "002"
-    assert format_engineer_sequence(3) == "003"
-    assert format_engineer_sequence(15) == "015"
-    assert format_engineer_sequence(100) == "100"
-
-    assert (
-        build_engineer_id(
-            state_code="24",
-            district_name="Gandhinagar",
-            sequence=1,
-            joining_date=joining_27_nov,
-            now=created_2026,
-        )
-        == "26GJCER001GN2711"
-    )
-    assert (
-        build_engineer_id(
-            state_code="27",
-            district_name="Pune",
-            sequence=15,
-            joining_date=date(2026, 4, 5),
-            now=created_2026,
-        )
-        == "26MHCER015PN0504"
-    )

@@ -36,17 +36,21 @@ def create_app(
         PERMANENT_SESSION_LIFETIME=config.permanent_session_lifetime,
     )
 
+    # Imported here so `app.config` etc. are importable without pulling the whole stack.
     from .routes import (
+        admin_engineer_routes,
         assignment_routes,
         auth_routes,
         department_routes,
         engineer_auth_routes,
         engineer_routes,
+        gis_routes,
         inspection_routes,
         location_routes,
         web_routes,
     )
     from .services.assignment_service import AssignmentService
+    from .services.auth_service import AuthService
     from .services.authentication_service import AuthenticationService
     from .services.directory_service import LocationDirectoryService
     from .services.engineer_auth_service import EngineerAuthService
@@ -55,21 +59,26 @@ def create_app(
     from .services.notification_service import NotificationService
     from .services.registration_service import RegistrationService
     from .services.road_lookup_service import RoadLookupService
+    from .utils.rate_limit import SlidingWindowRateLimiter
 
     database = database or Database(
         config.database_url, connect_args=config.database_connect_args
     )
     directory_service = directory_service or LocationDirectoryService()
+    rate_limiter = SlidingWindowRateLimiter()
     registration = RegistrationService(
-        database,
-        directory_service,
-        password_hash_method=config.password_hash_method,
-        clock=clock,
+        database, directory_service, password_hash_method=config.password_hash_method, clock=clock
     )
     authentication = AuthenticationService(
         database,
         session_ttl_seconds=config.session_ttl_seconds,
         clock=clock,
+    )
+    auth_service = AuthService(
+        database,
+        secret_key=config.auth_secret_key,
+        token_max_age_seconds=config.auth_token_max_age_seconds,
+        password_hash_method=config.password_hash_method,
     )
     engineers = EngineerService(
         database,
@@ -83,7 +92,10 @@ def create_app(
     )
     notifications = NotificationService(database, clock=clock)
     assignments = AssignmentService(database, notifications, clock=clock)
-    road_lookup = RoadLookupService(api_base_url=config.road_lookup_api_url)
+    road_lookup = RoadLookupService(
+        api_base_url=config.road_lookup_api_url,
+        database=database,
+    )
     inspections = InspectionService(
         database,
         upload_dir=config.inspection_upload_dir,
@@ -92,20 +104,55 @@ def create_app(
         notifications=notifications,
         clock=clock,
     )
-
     app.extensions["srams"] = {
         "config": config,
         "database": database,
         "directory": directory_service,
         "registration": registration,
         "authentication": authentication,
+        "auth": auth_service,
         "engineers": engineers,
         "engineer_auth": engineer_auth,
         "inspections": inspections,
         "assignments": assignments,
         "notifications": notifications,
         "road_lookup": road_lookup,
+        "rate_limiter": rate_limiter,
     }
+
+    @app.before_request
+    def enforce_rate_limits():
+        if not config.rate_limit_enabled or app.config.get("TESTING"):
+            return None
+        if request.method != "POST":
+            return None
+        client_ip = (request.remote_addr or "unknown").split(",")[0].strip()
+        path = request.path
+        if path in {
+            "/api/departments/login",
+            "/api/engineers/login",
+            "/api/auth/login",
+            "/api/engineer/auth/login",
+        }:
+            allowed, retry_after = rate_limiter.check(f"auth:{client_ip}", limit=20, window_seconds=60)
+        elif path in {"/api/departments/register", "/api/v1/reports"}:
+            allowed, retry_after = rate_limiter.check(f"write:{path}:{client_ip}", limit=30, window_seconds=60)
+        else:
+            return None
+        if not allowed:
+            resp = jsonify(
+                {
+                    "success": False,
+                    "error": {
+                        "code": "RATE_LIMIT_EXCEEDED",
+                        "message": "Too many requests. Please wait before retrying.",
+                    },
+                }
+            )
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp
+        return None
 
     @app.after_request
     def apply_cors_headers(response):
@@ -117,9 +164,12 @@ def create_app(
                 "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             )
             response.headers["Access-Control-Allow-Headers"] = (
-                "Content-Type, Accept, X-CSRF-Token"
+                "Content-Type, Accept, Authorization, X-CSRF-Token"
             )
             response.headers["Vary"] = "Origin"
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         return response
 
     @app.errorhandler(413)
@@ -158,8 +208,10 @@ def create_app(
     app.register_blueprint(department_routes.bp)
     app.register_blueprint(auth_routes.bp)
     app.register_blueprint(engineer_routes.bp)
+    app.register_blueprint(admin_engineer_routes.bp)
     app.register_blueprint(engineer_auth_routes.bp)
     app.register_blueprint(inspection_routes.bp)
     app.register_blueprint(assignment_routes.bp)
+    app.register_blueprint(gis_routes.bp)
     app.register_blueprint(web_routes.bp)
     return app
