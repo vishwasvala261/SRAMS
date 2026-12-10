@@ -69,6 +69,8 @@ class Config:
     database_url: object = None
     database_connect_args: Dict[str, object] = field(default_factory=dict)
     secret_key: str = field(default_factory=_resolve_secret_key)
+    auth_secret_key: str = field(default_factory=_resolve_secret_key)
+    auth_token_max_age_seconds: int = 86400
     session_cookie_name: str = "srams_admin_session"
     session_cookie_httponly: bool = True
     session_cookie_samesite: str = "Lax"

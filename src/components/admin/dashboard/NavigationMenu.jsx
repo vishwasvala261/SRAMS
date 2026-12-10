@@ -9,6 +9,12 @@ export const DASHBOARD_NAVIGATION_ITEMS = [
     path: '/admin/dashboard'
   },
   {
+    id: 'national-gis',
+    label: 'National GIS',
+    icon: 'road',
+    path: '/gis'
+  },
+  {
     id: 'road-management',
     label: 'Road Management',
     icon: 'road'

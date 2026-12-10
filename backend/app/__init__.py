@@ -37,17 +37,21 @@ def create_app(
     )
 
     from .routes import (
+        admin_engineer_routes,
         assignment_routes,
         auth_routes,
         department_routes,
         engineer_auth_routes,
         engineer_routes,
+        gis_routes,
         inspection_routes,
         location_routes,
         web_routes,
     )
     from .services.assignment_service import AssignmentService
+    from .services.auth_service import AuthService
     from .services.authentication_service import AuthenticationService
+    from .utils.rate_limit import SlidingWindowRateLimiter
     from .services.directory_service import LocationDirectoryService
     from .services.engineer_auth_service import EngineerAuthService
     from .services.engineer_service import EngineerService
@@ -71,6 +75,13 @@ def create_app(
         session_ttl_seconds=config.session_ttl_seconds,
         clock=clock,
     )
+    auth_service = AuthService(
+        database,
+        secret_key=getattr(config, "auth_secret_key", config.secret_key),
+        token_max_age_seconds=getattr(config, "auth_token_max_age_seconds", 86400),
+        password_hash_method=config.password_hash_method,
+    )
+    rate_limiter = SlidingWindowRateLimiter()
     engineers = EngineerService(
         database,
         password_hash_method=config.password_hash_method,
@@ -99,6 +110,8 @@ def create_app(
         "directory": directory_service,
         "registration": registration,
         "authentication": authentication,
+        "auth_service": auth_service,
+        "rate_limiter": rate_limiter,
         "engineers": engineers,
         "engineer_auth": engineer_auth,
         "inspections": inspections,
@@ -161,5 +174,7 @@ def create_app(
     app.register_blueprint(engineer_auth_routes.bp)
     app.register_blueprint(inspection_routes.bp)
     app.register_blueprint(assignment_routes.bp)
+    app.register_blueprint(gis_routes.bp)
+    app.register_blueprint(admin_engineer_routes.bp)
     app.register_blueprint(web_routes.bp)
     return app

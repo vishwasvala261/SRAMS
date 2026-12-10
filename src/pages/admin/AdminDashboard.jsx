@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useReducer, useState } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useRouter } from '../../router.jsx';
 import DashboardSidebar from '../../components/admin/dashboard/DashboardSidebar.jsx';
@@ -7,6 +7,13 @@ import DashboardMapWorkspace from '../../components/admin/dashboard/DashboardMap
 import RepairPriorityPanel from '../../components/admin/dashboard/RepairPriorityPanel.jsx';
 import RoadSummaryCards from '../../components/admin/dashboard/RoadSummaryCards.jsx';
 import RoadDetailDrawer from '../../components/admin/dashboard/RoadDetailDrawer.jsx';
+import { fetchRoadSegmentDetail, sramsGisClient } from '../../services/gisService.js';
+import { getStoredAuthToken } from '../../services/authService.js';
+import {
+  createTileRuntimeState,
+  reduceTileRuntimeEvent,
+  resolveTileProviderConfig,
+} from '../../../srams-gis/core/tileProvider.ts';
 import '../../styles/adminDashboard.css';
 
 export default function AdminDashboard() {
@@ -17,6 +24,59 @@ export default function AdminDashboard() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isDetailDrawerOpen, setIsDetailDrawerOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const [gisContext, setGisContext] = useState(null);
+  const [gisLoading, setGisLoading] = useState(true);
+  const [gisError, setGisError] = useState('');
+  const [selectedSegmentFeature, setSelectedSegmentFeature] = useState(null);
+  const [tileState, dispatchTile] = useReducer(
+    reduceTileRuntimeEvent,
+    null,
+    () => createTileRuntimeState(resolveTileProviderConfig())
+  );
+
+  useEffect(() => {
+    let active = true;
+    const token = getStoredAuthToken();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    setGisLoading(true);
+    fetch('/api/v1/gis/principal', { credentials: 'include', headers })
+      .then((res) => res.json().then((body) => ({ ok: res.ok, body })))
+      .then(({ ok, body }) => {
+        if (!active) return;
+        if (ok && body?.success && body?.data?.gis_context) {
+          setGisContext(body.data.gis_context);
+          setGisError('');
+        } else {
+          setGisContext({ gis_configured: false, initial_viewport: null });
+          setGisError(body?.error?.message || '');
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setGisContext({ gis_configured: false, initial_viewport: null });
+        setGisError('Unable to load department GIS configuration.');
+      })
+      .finally(() => {
+        if (active) setGisLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.department_id]);
+
+  const handleSelectSegment = useCallback(async (segmentId) => {
+    if (!segmentId) return;
+    try {
+      const detail = await fetchRoadSegmentDetail(segmentId);
+      if (detail?.segment) {
+        setSelectedSegmentFeature(detail.segment);
+        setIsDetailDrawerOpen(true);
+      }
+    } catch {
+      // ignore transient segment fetch error
+    }
+  }, []);
 
   useEffect(() => {
     const handleResize = () => {
@@ -97,7 +157,17 @@ export default function AdminDashboard() {
 
         <main className="srams-dashboard-content">
           <div className="srams-primary-workspace-grid">
-            <DashboardMapWorkspace />
+            <DashboardMapWorkspace
+              gisClient={sramsGisClient}
+              gisContext={gisContext}
+              gisLoading={gisLoading}
+              gisError={gisError}
+              tileState={tileState}
+              selectedSegmentFeature={selectedSegmentFeature}
+              onSelectSegment={handleSelectSegment}
+              onTileLoad={() => dispatchTile({ type: 'TILE_LOAD' })}
+              onTileError={(err) => dispatchTile({ type: 'TILE_ERROR', error: err })}
+            />
             <RepairPriorityPanel records={[]} />
           </div>
 

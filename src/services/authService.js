@@ -4,6 +4,12 @@
  * Uses HTTP-only server-side session cookies (`credentials: 'include'`).
  * Never stores passwords, tokens, or user identity in localStorage or sessionStorage.
  */
+import {
+  AUTH_ROLE_CAPABILITIES,
+  defaultAuthClient,
+} from '../../srams-gis/core/authClient.ts';
+
+export { AUTH_ROLE_CAPABILITIES };
 
 const AUTH_BASE = '/api/auth';
 const REQUEST_TIMEOUT_MS = 15000;
@@ -174,3 +180,22 @@ export async function logoutAdministrator() {
     activeCsrfToken = '';
   }
 }
+
+
+// Standalone `srams-gis` Bearer-token staff client methods preserved for `/gis` and SDK clients
+export const {
+  getStoredAuthSession,
+  getStoredAuthToken,
+  getStoredRoleType,
+  saveAuthSession,
+  clearAuthSession,
+  loginDepartmentAdmin,
+  loginCivilEngineer,
+  verifyCurrentSession,
+  verifyCurrentAdminSession,
+  logoutSession,
+  logoutDepartmentAdmin,
+  listCivilEngineers,
+  createCivilEngineer,
+  updateCivilEngineerStatus,
+} = defaultAuthClient;

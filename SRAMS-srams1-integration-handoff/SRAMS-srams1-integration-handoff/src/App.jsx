@@ -1,0 +1,230 @@
+import React from 'react';
+import { RouterProvider, useRouter, RouteLink } from './router.jsx';
+import { AuthProvider } from './context/AuthContext.jsx';
+import { EngineerAuthProvider } from './context/EngineerAuthContext.jsx';
+import { ThemeProvider } from './context/ThemeContext.jsx';
+import HomePage from './pages/HomePage.jsx';
+import NationalGISPage from './pages/gis/NationalGISPage.jsx';
+import GisEngineerLogin from './pages/admin/EngineerLogin.jsx';
+import DepartmentRegistration from './pages/admin/DepartmentRegistration.jsx';
+import AdminLogin from './pages/admin/AdminLogin.jsx';
+import AdminPortal from './pages/admin/AdminPortal.jsx';
+import AdminDashboard from './pages/admin/AdminDashboard.jsx';
+import AdminInspections from './pages/admin/AdminInspections.jsx';
+import AdminScheduleInspection from './pages/admin/AdminScheduleInspection.jsx';
+import EngineerManagement from './pages/admin/EngineerManagement.jsx';
+import EngineerLogin from './pages/engineer/EngineerLogin.jsx';
+import EngineerDashboard from './pages/engineer/EngineerDashboard.jsx';
+import EngineerDetails from './pages/engineer/EngineerDetails.jsx';
+import EngineerNotifications from './pages/engineer/EngineerNotifications.jsx';
+import MyInspections from './pages/engineer/MyInspections.jsx';
+import MyScheduledInspections from './pages/engineer/MyScheduledInspections.jsx';
+import NewInspection from './pages/engineer/NewInspection.jsx';
+import NewInspectionSelection from './pages/engineer/NewInspectionSelection.jsx';
+import EngineerModulePlaceholder from './pages/engineer/EngineerModulePlaceholder.jsx';
+import ProtectedAdminRoute from './components/admin/ProtectedAdminRoute.jsx';
+import ProtectedEngineerRoute from './components/engineer/ProtectedEngineerRoute.jsx';
+import Navbar from './components/Navbar.jsx';
+
+function AppRoutes() {
+  const { pathname } = useRouter();
+
+  if (pathname === '/') {
+    return <HomePage />;
+  }
+
+  if (pathname === '/gis') {
+    return <NationalGISPage />;
+  }
+
+  if (pathname === '/gis/engineer-login') {
+    return <GisEngineerLogin />;
+  }
+
+  if (pathname === '/admin/register') {
+    return <DepartmentRegistration />;
+  }
+
+  if (pathname === '/admin/login') {
+    return <AdminLogin />;
+  }
+
+  if (pathname === '/admin/portal' || pathname === '/admin') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminPortal />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/dashboard') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminDashboard />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/engineers') {
+    return (
+      <ProtectedAdminRoute>
+        <EngineerManagement />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/inspections/new') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminScheduleInspection />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/admin/inspections') {
+    return (
+      <ProtectedAdminRoute>
+        <AdminInspections />
+      </ProtectedAdminRoute>
+    );
+  }
+
+  if (pathname === '/engineer/login') {
+    return <EngineerLogin />;
+  }
+
+  if (pathname === '/engineer/dashboard' || pathname === '/engineer') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerDashboard />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections/new') {
+    const params = new URLSearchParams(window.location.search);
+    const hasWizardTarget = Boolean(params.get('assignment') || params.get('draft'));
+    return (
+      <ProtectedEngineerRoute>
+        {hasWizardTarget ? <NewInspection /> : <NewInspectionSelection />}
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections/scheduled') {
+    return (
+      <ProtectedEngineerRoute>
+        <MyScheduledInspections />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections/form') {
+    return (
+      <ProtectedEngineerRoute>
+        <NewInspection />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/inspections') {
+    return (
+      <ProtectedEngineerRoute>
+        <MyInspections />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/assessment') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="road-assessment" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/reports') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="inspection-reports" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/complaints') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="citizen-complaints" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/maintenance') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerModulePlaceholder moduleId="maintenance-tracking" />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/notifications') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerNotifications />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  if (pathname === '/engineer/profile' || pathname === '/engineer/details') {
+    return (
+      <ProtectedEngineerRoute>
+        <EngineerDetails />
+      </ProtectedEngineerRoute>
+    );
+  }
+
+  return (
+    <div className="app-shell admin-page-shell">
+      <Navbar />
+      <main className="admin-main">
+        <section className="admin-content-section">
+          <div className="container admin-placeholder-container">
+            <div className="admin-placeholder-card">
+              <span className="pending-pill">404 &bull; Page Not Found</span>
+              <h2>Requested Page Not Found</h2>
+              <p>
+                The page you requested could not be found. Please check the web address or use the
+                links below to return to SRAMS.
+              </p>
+              <div className="placeholder-actions">
+                <RouteLink to="/" className="btn btn-primary">
+                  Go to SRAMS Homepage
+                </RouteLink>
+                <RouteLink to="/gis" className="btn btn-outline">
+                  National GIS Map
+                </RouteLink>
+                <RouteLink to="/admin/register" className="btn btn-outline">
+                  Department Registration
+                </RouteLink>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <RouterProvider>
+        <AuthProvider>
+          <EngineerAuthProvider>
+            <AppRoutes />
+          </EngineerAuthProvider>
+        </AuthProvider>
+      </RouterProvider>
+    </ThemeProvider>
+  );
+}

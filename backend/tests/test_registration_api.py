@@ -86,9 +86,14 @@ def test_forged_names_are_ignored_canonical_names_from_directory(client, databas
 
 # ------------------------------------------------------------- serial numbers
 def test_serial_increments_for_same_prefix_and_day(client):
+    body_types = ["Municipal Corporation", "Municipal Council", "Nagar Panchayat"]
     ids = [
-        post(client, official_email=f"d{i}@test.example.in", department_name=f"Roads Dept {i}")
-        .get_json()["department"]["department_id"]
+        post(
+            client,
+            official_email=f"d{i}@test.example.in",
+            department_name=f"Roads Dept {i}",
+            governing_body_type=body_types[i - 1],
+        ).get_json()["department"]["department_id"]
         for i in range(1, 4)
     ]
     assert ids == ["MHPN071201", "MHPN071202", "MHPN071203"]
@@ -98,7 +103,12 @@ def test_serial_grows_beyond_99_without_reset(client, database):
     with database.engine.begin() as conn:
         conn.execute(text("INSERT INTO department_id_counters (prefix, last_serial) VALUES ('MHPN0712', 99)"))
     first = post(client).get_json()["department"]["department_id"]
-    second = post(client, official_email="b@test.example.in", department_name="Second Dept").get_json()
+    second = post(
+        client,
+        official_email="b@test.example.in",
+        department_name="Second Dept",
+        governing_body_type="Municipal Council",
+    ).get_json()
     assert first == "MHPN0712100"
     assert second["department"]["department_id"] == "MHPN0712101"
 
@@ -107,7 +117,10 @@ def test_same_ddmm_in_a_later_year_never_reuses_an_id(client, clock):
     first = post(client).get_json()["department"]["department_id"]
     clock.moment = datetime(2027, 12, 7, 11, 30, tzinfo=IST)  # same DDMM, next year
     second = post(
-        client, official_email="next-year@test.example.in", department_name="Another Dept"
+        client,
+        official_email="next-year@test.example.in",
+        department_name="Another Dept",
+        governing_body_type="Municipal Council",
     ).get_json()["department"]["department_id"]
     assert first == "MHPN071201"
     assert second == "MHPN071202"
@@ -144,7 +157,12 @@ def test_exactly_four_administrators_with_correct_roles(client, database):
 
 def test_administration_ids_unique_across_departments(client):
     a = post(client).get_json()["administrators"]
-    b = post(client, official_email="x@test.example.in", department_name="Other Dept").get_json()["administrators"]
+    b = post(
+        client,
+        official_email="x@test.example.in",
+        department_name="Other Dept",
+        governing_body_id="251528",
+    ).get_json()["administrators"]
     assert not ({x["administration_id"] for x in a} & {x["administration_id"] for x in b})
 
 
@@ -170,7 +188,12 @@ def test_password_is_hashed_and_never_stored_or_returned(client, database):
 
 def test_same_password_gives_different_hashes(client, database):
     post(client)
-    post(client, official_email="y@test.example.in", department_name="Another Dept")
+    post(
+        client,
+        official_email="y@test.example.in",
+        department_name="Another Dept",
+        governing_body_id="251528",
+    )
     with database.session() as s:
         hashes = s.scalars(select(Department.password_hash)).all()
     assert len(set(hashes)) == 2  # per-hash random salt
@@ -312,7 +335,11 @@ def test_concurrent_registrations_never_share_a_department_id(app, database):
         barrier.wait()
         response = client.post(
             URL,
-            json=make_payload(official_email=f"c{i}@test.example.in", department_name=f"Concurrent Dept {i}"),
+            json=make_payload(
+                official_email=f"c{i}@test.example.in",
+                department_name=f"Concurrent Dept {i}",
+                governing_body_id=str(251520 + i),
+            ),
         )
         (results if response.status_code == 201 else errors).append(response)
 
