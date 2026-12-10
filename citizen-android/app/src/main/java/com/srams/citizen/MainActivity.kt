@@ -5,14 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.srams.citizen.navigation.SramsNavGraph
-import com.srams.citizen.ui.theme.SramsTheme
+import com.srams.shared.ui.theme.CitizenTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            SramsTheme {
+            CitizenTheme {
                 SramsNavGraph()
             }
         }

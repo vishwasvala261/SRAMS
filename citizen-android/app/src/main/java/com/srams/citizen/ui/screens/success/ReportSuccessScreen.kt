@@ -24,7 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.srams.citizen.ui.components.PrimaryButton
-import com.srams.citizen.ui.theme.StatusSuccess
+import com.srams.shared.ui.theme.StatusSuccess
 
 @Composable
 fun ReportSuccessScreen(

@@ -24,4 +24,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "SRAMS Citizen"
-include(":app")
+include(":app", ":shared")
+project(":shared").projectDir = file("../shared")

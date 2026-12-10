@@ -15,29 +15,24 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
 import com.srams.citizen.data.mock.ComplaintStatus
-import com.srams.citizen.ui.theme.AccentAmberContainer
-import com.srams.citizen.ui.theme.CivicTealDark
-import com.srams.citizen.ui.theme.CivicTealLight
-import com.srams.citizen.ui.theme.StatusError
-import com.srams.citizen.ui.theme.StatusErrorContainer
-import com.srams.citizen.ui.theme.StatusInfo
-import com.srams.citizen.ui.theme.StatusInfoContainer
-import com.srams.citizen.ui.theme.StatusSuccess
-import com.srams.citizen.ui.theme.StatusSuccessContainer
-import com.srams.citizen.ui.theme.SurfaceVariant
-import com.srams.citizen.ui.theme.TextPrimary
-import com.srams.citizen.ui.theme.TextSecondary
+import com.srams.shared.ui.components.StatusPill
+import com.srams.shared.ui.theme.AccentAmberContainer
+import com.srams.shared.ui.theme.CivicTealDark
+import com.srams.shared.ui.theme.CivicTealLight
+import com.srams.shared.ui.theme.StatusError
+import com.srams.shared.ui.theme.StatusErrorContainer
+import com.srams.shared.ui.theme.StatusInfo
+import com.srams.shared.ui.theme.StatusInfoContainer
+import com.srams.shared.ui.theme.StatusSuccess
+import com.srams.shared.ui.theme.StatusSuccessContainer
+import com.srams.shared.ui.theme.SurfaceVariant
+import com.srams.shared.ui.theme.TextPrimary
+import com.srams.shared.ui.theme.TextSecondary
 
 @Composable
 fun StatusChip(
@@ -45,29 +40,13 @@ fun StatusChip(
     modifier: Modifier = Modifier
 ) {
     val style = statusVisual(status)
-    Surface(
-        modifier = modifier,
-        shape = MaterialTheme.shapes.small,
-        color = style.containerColor
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = style.icon,
-                contentDescription = null,
-                tint = style.contentColor,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = status.label,
-                style = MaterialTheme.typography.labelMedium,
-                color = style.contentColor
-            )
-        }
-    }
+    StatusPill(
+        label = status.label,
+        containerColor = style.containerColor,
+        contentColor = style.contentColor,
+        icon = style.icon,
+        modifier = modifier
+    )
 }
 
 private data class StatusVisual(
