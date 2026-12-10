@@ -7,7 +7,9 @@ import com.srams.citizen.BuildConfig
 import com.srams.citizen.data.api.LocationApi
 import com.srams.citizen.data.local.ReportDraftStore
 import com.srams.citizen.data.repo.LocationRepository
+import com.srams.citizen.location.DeviceLocationProvider
 import com.srams.citizen.ui.screens.department.DepartmentViewModel
+import com.srams.citizen.ui.screens.report.ReportFormViewModel
 import com.srams.citizen.ui.screens.report.ReportPhotosViewModel
 import com.srams.citizen.util.ImageProcessor
 import kotlinx.serialization.json.Json
@@ -60,6 +62,18 @@ object AppContainer {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return ReportPhotosViewModel(draftStore, processor) as T
+            }
+        }
+    }
+
+    fun reportFormViewModelFactory(context: Context): ViewModelProvider.Factory {
+        val appContext = context.applicationContext
+        val draftStore = ReportDraftStore(appContext)
+        val locationProvider = DeviceLocationProvider(appContext)
+        return object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return ReportFormViewModel(draftStore, locationProvider) as T
             }
         }
     }

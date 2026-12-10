@@ -23,22 +23,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.srams.citizen.ui.components.PrimaryButton
+import com.srams.citizen.util.Validators
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportReviewScreen(
-    draft: ReportDraftState,
+    viewModel: ReportFormViewModel,
     onBack: () -> Unit,
     onEditDepartment: () -> Unit,
     onEditPhotos: () -> Unit,
     onEditDetails: () -> Unit,
-    onEditLocation: () -> Unit,
-    onSubmit: () -> Unit
+    onEditLocation: () -> Unit
 ) {
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
+    val validationErrors = Validators.reviewValidationErrors(draft)
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -63,22 +68,40 @@ fun ReportReviewScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            ReviewSection("Department", draft.departmentName, onEditDepartment)
+            ReviewSection(
+                "Department",
+                draft.departmentName ?: "Not selected yet (Stage 6)",
+                onEditDepartment
+            )
             ReviewSection(
                 "Photos",
-                "${draft.photos.size} selected (${draft.photos.joinToString()})",
+                "${draft.photoPaths.size} photo(s) attached",
                 onEditPhotos
             )
             ReviewSection(
                 "Problem details",
                 listOfNotNull(
                     draft.problemType?.label,
-                    draft.duration?.label,
+                    draft.problemDuration?.label,
                     draft.description.ifBlank { "No extra description" }
                 ).joinToString("\n"),
                 onEditDetails
             )
-            ReviewSection("Location", draft.locationSummary, onEditLocation)
+            ReviewSection(
+                "Location",
+                if (draft.latitude != null && draft.longitude != null) {
+                    "Lat ${"%.5f".format(draft.latitude)}, Lon ${"%.5f".format(draft.longitude)} (${draft.locationSource ?: "unknown"})"
+                } else {
+                    "Not set"
+                },
+                onEditLocation
+            )
+
+            Text(
+                text = "Draft ID: ${draft.reportUuid.ifBlank { "Generating..." }}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Card(
                 shape = MaterialTheme.shapes.medium,
@@ -101,14 +124,28 @@ fun ReportReviewScreen(
                     }
                     Switch(
                         checked = draft.shareContact,
-                        onCheckedChange = { draft.shareContact = it }
+                        onCheckedChange = viewModel::onShareContactChanged
+                    )
+                }
+            }
+
+            if (validationErrors.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Text(
+                        text = validationErrors.joinToString("\n"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(14.dp)
                     )
                 }
             }
 
             PrimaryButton(
-                text = "Submit report",
-                onClick = onSubmit
+                text = "Submission available in the next stage",
+                enabled = false,
+                onClick = {}
             )
         }
     }

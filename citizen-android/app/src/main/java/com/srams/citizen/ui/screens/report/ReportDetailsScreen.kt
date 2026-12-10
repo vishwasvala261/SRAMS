@@ -24,19 +24,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.srams.citizen.data.mock.ProblemDuration
 import com.srams.citizen.data.mock.ProblemType
 import com.srams.citizen.ui.components.PrimaryButton
+import com.srams.citizen.util.Validators
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReportDetailsScreen(
-    draft: ReportDraftState,
+    viewModel: ReportFormViewModel,
     onBack: () -> Unit,
     onNext: () -> Unit
 ) {
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
+    val isNextEnabled = Validators.isDetailsValid(
+        draft.problemType,
+        draft.problemDuration,
+        draft.description
+    )
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -69,7 +79,7 @@ fun ReportDetailsScreen(
                 ProblemType.entries.forEach { type ->
                     FilterChip(
                         selected = draft.problemType == type,
-                        onClick = { draft.problemType = type },
+                        onClick = { viewModel.onProblemTypeSelected(type) },
                         label = { Text(type.label) }
                     )
                 }
@@ -82,8 +92,8 @@ fun ReportDetailsScreen(
             ) {
                 ProblemDuration.entries.forEach { duration ->
                     FilterChip(
-                        selected = draft.duration == duration,
-                        onClick = { draft.duration = duration },
+                        selected = draft.problemDuration == duration,
+                        onClick = { viewModel.onDurationSelected(duration) },
                         label = { Text(duration.label) }
                     )
                 }
@@ -91,9 +101,15 @@ fun ReportDetailsScreen(
 
             OutlinedTextField(
                 value = draft.description,
-                onValueChange = { if (it.length <= 300) draft.description = it },
+                onValueChange = { next ->
+                    if (next.length <= Validators.MAX_DESCRIPTION_LENGTH) {
+                        viewModel.onDescriptionChanged(next)
+                    }
+                },
                 label = { Text("Additional description (optional)") },
-                supportingText = { Text("${draft.description.length} / 300") },
+                supportingText = {
+                    Text("${draft.description.length} / ${Validators.MAX_DESCRIPTION_LENGTH}")
+                },
                 minLines = 3,
                 maxLines = 5,
                 modifier = Modifier.fillMaxWidth()
@@ -103,7 +119,7 @@ fun ReportDetailsScreen(
 
             PrimaryButton(
                 text = "Continue to location",
-                enabled = draft.problemType != null && draft.duration != null,
+                enabled = isNextEnabled,
                 onClick = onNext
             )
         }

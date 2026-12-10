@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -13,6 +15,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.srams.citizen.data.mock.SampleData
+import com.srams.citizen.di.AppContainer
 import com.srams.citizen.ui.screens.auth.LoginScreen
 import com.srams.citizen.ui.screens.auth.RegisterScreen
 import com.srams.citizen.ui.screens.complaints.ComplaintDetailScreen
@@ -22,6 +25,7 @@ import com.srams.citizen.ui.screens.home.HomeScreen
 import com.srams.citizen.ui.screens.profile.ProfileScreen
 import com.srams.citizen.ui.screens.report.ReportDetailsScreen
 import com.srams.citizen.ui.screens.report.ReportDraftState
+import com.srams.citizen.ui.screens.report.ReportFormViewModel
 import com.srams.citizen.ui.screens.report.ReportLocationScreen
 import com.srams.citizen.ui.screens.report.ReportPhotosScreen
 import com.srams.citizen.ui.screens.report.ReportReviewScreen
@@ -51,6 +55,9 @@ fun SramsNavGraph(
     navController: NavHostController = rememberNavController()
 ) {
     val reportDraft = remember { ReportDraftState() }
+    val formViewModel: ReportFormViewModel = viewModel(
+        factory = AppContainer.reportFormViewModelFactory(LocalContext.current)
+    )
     val navigateToTab: (String) -> Unit = { route ->
         navController.navigate(route) {
             popUpTo(Routes.HOME) { saveState = true }
@@ -116,31 +123,26 @@ fun SramsNavGraph(
         }
         composable(Routes.REPORT_DETAILS) {
             ReportDetailsScreen(
-                draft = reportDraft,
+                viewModel = formViewModel,
                 onBack = { navController.popBackStack() },
                 onNext = { navController.navigate(Routes.REPORT_LOCATION) }
             )
         }
         composable(Routes.REPORT_LOCATION) {
             ReportLocationScreen(
-                draft = reportDraft,
+                viewModel = formViewModel,
                 onBack = { navController.popBackStack() },
                 onNext = { navController.navigate(Routes.REPORT_REVIEW) }
             )
         }
         composable(Routes.REPORT_REVIEW) {
             ReportReviewScreen(
-                draft = reportDraft,
+                viewModel = formViewModel,
                 onBack = { navController.popBackStack() },
                 onEditDepartment = { navController.popBackStack(Routes.DEPARTMENT, false) },
                 onEditPhotos = { navController.popBackStack(Routes.REPORT_PHOTOS, false) },
                 onEditDetails = { navController.popBackStack(Routes.REPORT_DETAILS, false) },
-                onEditLocation = { navController.popBackStack(Routes.REPORT_LOCATION, false) },
-                onSubmit = {
-                    navController.navigate(Routes.REPORT_SUCCESS) {
-                        popUpTo(Routes.HOME) { inclusive = false }
-                    }
-                }
+                onEditLocation = { navController.popBackStack(Routes.REPORT_LOCATION, false) }
             )
         }
         composable(Routes.REPORT_SUCCESS) {

@@ -46,7 +46,8 @@ data class DepartmentUiState(
     val selectedBody: LocationOption? = null,
     val departmentStepState: DepartmentStepState = DepartmentStepState.NotSelected
 ) {
-    val canConfirm: Boolean = false
+    // Temporary Stage 5 bypass: allow proceeding once Governing Body is chosen while GET /api/departments is pending
+    val canConfirm: Boolean get() = selectedBody != null
 }
 
 class DepartmentViewModel(
