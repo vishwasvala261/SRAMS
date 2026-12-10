@@ -37,6 +37,8 @@ def serve_frontend(subpath: str):
         if subpath and os.path.isfile(os.path.join(DIST_DIR, subpath)):
             return send_from_directory(DIST_DIR, subpath)
         if os.path.isfile(os.path.join(DIST_DIR, "index.html")):
-            return send_from_directory(DIST_DIR, "index.html")
+            response = send_from_directory(DIST_DIR, "index.html")
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            return response
 
     return "The SRAMS web application is not available right now.", 503

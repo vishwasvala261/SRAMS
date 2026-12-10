@@ -11,6 +11,9 @@ import {
   updateEngineerAssignment
 } from '../../services/assignmentService.js';
 import { useRouter } from '../../router.jsx';
+import { saveInspectionReturnPath } from '../../utils/inspectionNavigation.js';
+
+const VALID_ENGINEER_TABS = new Set(['ASSIGNMENTS', 'ALL', 'DRAFT', 'SUBMITTED']);
 
 export default function MyInspections() {
   const { navigate } = useRouter();
@@ -20,7 +23,13 @@ export default function MyInspections() {
   const [peerEngineers, setPeerEngineers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState('ASSIGNMENTS'); // 'ASSIGNMENTS' | 'ALL' | 'DRAFT' | 'SUBMITTED'
+  const [activeTab, setActiveTab] = useState(() => {
+    const param = (new URLSearchParams(window.location.search).get('tab') || '').toUpperCase();
+    return VALID_ENGINEER_TABS.has(param) ? param : 'ASSIGNMENTS';
+  }); // 'ASSIGNMENTS' | 'ALL' | 'DRAFT' | 'SUBMITTED'
+  const [searchQuery, setSearchQuery] = useState(
+    () => new URLSearchParams(window.location.search).get('q') || ''
+  );
   const [startingId, setStartingId] = useState('');
 
   // Assignment modal state
@@ -96,6 +105,28 @@ export default function MyInspections() {
     }
   }, [openAssignmentModal]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (activeTab && activeTab !== 'ASSIGNMENTS') {
+      params.set('tab', activeTab);
+    } else {
+      params.delete('tab');
+    }
+    if (searchQuery.trim()) {
+      params.set('q', searchQuery.trim());
+    } else {
+      params.delete('q');
+    }
+    const qs = params.toString();
+    window.history.replaceState({}, '', qs ? `/engineer/inspections?${qs}` : '/engineer/inspections');
+  }, [activeTab, searchQuery]);
+
+  const openInspectionDetailPage = (inspectionId) => {
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    saveInspectionReturnPath('engineer', currentUrl);
+    navigate(`/engineer/inspections/${encodeURIComponent(inspectionId)}`);
+  };
+
   const handleStartAssignment = async (item) => {
     if (!item?.assignment_id || startingId) return;
     setStartingId(item.assignment_id);
@@ -163,9 +194,21 @@ export default function MyInspections() {
     }
   };
 
-  const filteredReports = inspections.filter((item) =>
-    activeTab === 'ALL' ? true : item.status === activeTab
-  );
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredReports = inspections.filter((item) => {
+    const matchesTab = activeTab === 'ALL' ? true : item.status === activeTab;
+    if (!matchesTab) return false;
+    if (!normalizedQuery) return true;
+    return [item.inspection_id, item.road_id, item.road_name, item.road_location]
+      .filter(Boolean)
+      .some((val) => String(val).toLowerCase().includes(normalizedQuery));
+  });
+  const filteredAssignments = assignments.filter((asgn) => {
+    if (!normalizedQuery) return true;
+    return [asgn.assignment_id, asgn.road_id, asgn.road_name, asgn.location, asgn.completed_report_id]
+      .filter(Boolean)
+      .some((val) => String(val).toLowerCase().includes(normalizedQuery));
+  });
 
   return (
     <EngineerPortalShell
@@ -192,29 +235,41 @@ export default function MyInspections() {
           </button>
         </section>
 
-        <div className="srams-insp-filter-row">
-          {[
-            { id: 'ASSIGNMENTS', label: `Assigned (${assignments.length})` },
-            { id: 'ALL', label: `All Reports (${inspections.length})` },
-            {
-              id: 'DRAFT',
-              label: `Drafts (${inspections.filter((i) => i.status === 'DRAFT').length})`
-            },
-            {
-              id: 'SUBMITTED',
-              label: `Submitted (${inspections.filter((i) => i.status === 'SUBMITTED').length})`
-            }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              className={`srams-insp-filter-pill ${activeTab === tab.id ? 'is-active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
-              data-testid={`tab-${tab.id.toLowerCase()}`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="srams-insp-filter-bar">
+          <div className="srams-insp-filter-row">
+            {[
+              { id: 'ASSIGNMENTS', label: `Assigned (${assignments.length})` },
+              { id: 'ALL', label: `All Reports (${inspections.length})` },
+              {
+                id: 'DRAFT',
+                label: `Drafts (${inspections.filter((i) => i.status === 'DRAFT').length})`
+              },
+              {
+                id: 'SUBMITTED',
+                label: `Submitted (${inspections.filter((i) => i.status === 'SUBMITTED').length})`
+              }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`srams-insp-filter-pill ${activeTab === tab.id ? 'is-active' : ''}`}
+                onClick={() => setActiveTab(tab.id)}
+                data-testid={`tab-${tab.id.toLowerCase()}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="search"
+            className="srams-insp-search-input"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search Inspection ID, Road ID, or Location..."
+            aria-label="Search inspections"
+            data-testid="engineer-inspections-search"
+          />
         </div>
 
         {loading ? (
@@ -229,19 +284,21 @@ export default function MyInspections() {
             </button>
           </div>
         ) : activeTab === 'ASSIGNMENTS' ? (
-          assignments.length === 0 ? (
+          filteredAssignments.length === 0 ? (
             <div className="portal-card srams-eng-empty-state" data-testid="my-assignments-empty">
               <div className="srams-eng-empty-icon" aria-hidden="true">
                 <AdminUiIcon name="clipboard" size={24} />
               </div>
               <h3>No scheduled inspections assigned</h3>
               <p>
-                Department inspections assigned to you by an administrator will appear here. You can still start an independent inspection anytime.
+                {normalizedQuery
+                  ? 'Try adjusting your search query.'
+                  : 'Department inspections assigned to you by an administrator will appear here. You can still start an independent inspection anytime.'}
               </p>
             </div>
           ) : (
             <div className="srams-insp-cards-grid" data-testid="engineer-assignments-grid">
-              {assignments.map((asgn) => {
+              {filteredAssignments.map((asgn) => {
                 const isPending = asgn.status === 'Pending';
                 const dlClass =
                   asgn.deadline_status === 'Missed'
@@ -291,8 +348,18 @@ export default function MyInspections() {
                         onClick={() => openAssignmentModal(asgn.assignment_id, false)}
                         data-testid={`eng-view-asgn-${asgn.assignment_id}`}
                       >
-                        Details {isPending ? '/ Edit' : ''}
+                        {isPending ? 'Details / Edit' : 'Assignment Info'}
                       </button>
+                      {!isPending && asgn.completed_report_id && (
+                        <button
+                          type="button"
+                          className="srams-insp-btn-primary"
+                          onClick={() => openInspectionDetailPage(asgn.completed_report_id)}
+                          data-testid={`eng-detail-report-${asgn.completed_report_id}`}
+                        >
+                          Detail
+                        </button>
+                      )}
                       {isPending && (
                         <button
                           type="button"
@@ -383,10 +450,12 @@ export default function MyInspections() {
                     <button
                       type="button"
                       className={isDraft ? 'srams-insp-btn-primary' : 'srams-insp-btn-secondary'}
-                      onClick={() => navigate(targetUrl)}
+                      onClick={() =>
+                        isDraft ? navigate(targetUrl) : openInspectionDetailPage(item.inspection_id)
+                      }
                       data-testid={`open-inspection-${item.inspection_id}`}
                     >
-                      {isDraft ? 'Continue Draft' : 'View Confirmation'}
+                      {isDraft ? 'Continue Draft' : 'Detail'}
                     </button>
                   </div>
                 </article>
@@ -399,13 +468,13 @@ export default function MyInspections() {
       {/* Engineer Assignment Detail / Permitted Edit Modal */}
       {selectedAssignment && (
         <div
-          className="modal-backdrop"
+          className="srams-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-labelledby="eng-asgn-modal-title"
           data-testid="engineer-assignment-modal"
         >
-          <div className="modal-panel srams-asgn-modal">
+          <div className="srams-modal-panel srams-asgn-modal">
             <div className="srams-asgn-modal-head">
               <div>
                 <span className="srams-insp-section-tag">
@@ -625,9 +694,22 @@ export default function MyInspections() {
 
                 {selectedAssignment.linked_report && (
                   <div className="srams-asgn-report-box">
-                    <h4>
-                      Submitted Report Summary ({selectedAssignment.linked_report.inspection_id})
-                    </h4>
+                    <div className="srams-asgn-report-head">
+                      <h4>
+                        Submitted Report Summary ({selectedAssignment.linked_report.inspection_id})
+                      </h4>
+                      <button
+                        type="button"
+                        className="btn btn-teal btn-sm"
+                        onClick={() => {
+                          const repId = selectedAssignment.linked_report.inspection_id;
+                          setSelectedAssignment(null);
+                          openInspectionDetailPage(repId);
+                        }}
+                      >
+                        Detail
+                      </button>
+                    </div>
                     <dl className="srams-asgn-detail-dl">
                       <div>
                         <dt>Damage Assessment</dt>

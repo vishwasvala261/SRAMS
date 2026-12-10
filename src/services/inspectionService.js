@@ -8,6 +8,7 @@
 import { ensureEngineerCsrfToken } from './engineerAuthService';
 
 const INSPECTION_API_BASE = '/api/engineer/inspections';
+const ADMIN_INSPECTION_API_BASE = '/api/admin/inspections';
 const REQUEST_TIMEOUT_MS = 30000;
 const GENERIC_ERROR = 'Unable to process your inspection request right now. Please try again.';
 
@@ -242,6 +243,43 @@ export async function submitInspection(inspectionId, payload = null) {
   const body = await parseInspectionResponse(
     response,
     'Unable to submit the inspection right now. Please try again.'
+  );
+  return body.inspection;
+}
+
+export async function listAdminInspections() {
+  let response;
+  try {
+    response = await inspectionFetch(ADMIN_INSPECTION_API_BASE, {
+      method: 'GET',
+      headers: { Accept: 'application/json' }
+    });
+  } catch {
+    throw new InspectionApiError('Unable to load submitted inspections right now.');
+  }
+  const body = await parseInspectionResponse(
+    response,
+    'Unable to load submitted inspections right now.'
+  );
+  return Array.isArray(body.inspections) ? body.inspections : [];
+}
+
+export async function fetchAdminInspection(inspectionId) {
+  let response;
+  try {
+    response = await inspectionFetch(
+      `${ADMIN_INSPECTION_API_BASE}/${encodeURIComponent(inspectionId)}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      }
+    );
+  } catch {
+    throw new InspectionApiError('Unable to load inspection details right now.');
+  }
+  const body = await parseInspectionResponse(
+    response,
+    'Unable to load inspection details right now.'
   );
   return body.inspection;
 }

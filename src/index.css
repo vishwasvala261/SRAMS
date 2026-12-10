@@ -63,6 +63,12 @@
   --shadow-md: 0 6px 18px rgba(15, 41, 66, 0.08);
   --radius-sm: 6px;
   --radius-md: 8px;
+
+  --scrollbar-size: 7px;
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: rgba(15, 41, 66, 0.22);
+  --scrollbar-thumb-hover: #2a7b76;
+  --scrollbar-thumb-active: #21635f;
 }
 
 [data-theme='dark'] {
@@ -119,29 +125,57 @@
 
   --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 10px 24px rgba(0, 0, 0, 0.48);
+
+  --scrollbar-track: rgba(16, 24, 32, 0.45);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.32);
+  --scrollbar-thumb-hover: #359690;
+  --scrollbar-thumb-active: #2a7b76;
 }
 
-html[data-theme='dark'] {
-  scrollbar-color: #344454 #101820;
+/* Unified slim, rounded, theme-aware scrollbars across light and dark surfaces */
+::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
 }
 
-html[data-theme='dark'] ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+  border-radius: 999px;
 }
 
-html[data-theme='dark'] ::-webkit-scrollbar-track {
-  background: #101820;
+::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-clip: content-box;
+  transition: background-color 0.18s ease;
 }
 
-html[data-theme='dark'] ::-webkit-scrollbar-thumb {
-  background: #344454;
-  border-radius: 6px;
-  border: 2px solid #101820;
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
 }
 
-html[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
-  background: #465a6e;
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-active);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Apply standard scrollbar properties only in Firefox so Chromium keeps ::-webkit-scrollbar pill styling */
+@supports (-moz-appearance: none) {
+  html,
+  body,
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+.table-responsive,
+.directory-dropdown {
+  -webkit-overflow-scrolling: touch;
 }
 
 *,

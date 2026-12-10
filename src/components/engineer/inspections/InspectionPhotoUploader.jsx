@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AdminUiIcon } from '../../Icons.jsx';
 import {
   MAX_INSPECTION_PHOTOS,
@@ -27,7 +27,13 @@ export default function InspectionPhotoUploader({
   const requirementMet = count >= MIN_INSPECTION_PHOTOS;
   const remainingNeeded = Math.max(0, MIN_INSPECTION_PHOTOS - count);
   const progressPct = Math.min(100, Math.round((count / MIN_INSPECTION_PHOTOS) * 100));
-  const combinedError = localError || error;
+  const combinedError = localError || (requirementMet ? '' : error);
+
+  useEffect(() => {
+    if (requirementMet && localError) {
+      setLocalError('');
+    }
+  }, [requirementMet, localError]);
 
   const processFiles = async (fileList) => {
     const { validFiles, error: checkError } = validateSelectedImageFiles(fileList, count);
@@ -108,15 +114,15 @@ export default function InspectionPhotoUploader({
             >
               <AdminUiIcon name={requirementMet ? 'check' : 'camera'} size={14} />
               <span>
-                {count}/{MIN_INSPECTION_PHOTOS} Uploaded
+                {count} / {MIN_INSPECTION_PHOTOS} photographs uploaded
               </span>
             </span>
-            <span className="srams-wiz-photo-req-copy">
+            <span className="srams-wiz-photo-req-copy" data-testid="inspection-photo-req-copy">
               {requirementMet
-                ? 'Minimum 5-photograph requirement met for final submission.'
-                : `Upload ${remainingNeeded} more photograph${
+                ? `Minimum ${MIN_INSPECTION_PHOTOS}-photograph requirement met. You may add up to ${MAX_INSPECTION_PHOTOS} photographs or proceed to the next section.`
+                : `${remainingNeeded} more photograph${
                     remainingNeeded > 1 ? 's' : ''
-                  } before final submission (optional while drafting).`}
+                  } required to continue (incomplete drafts can still be saved anytime).`}
             </span>
           </div>
           <div className="srams-wiz-photo-meter">
@@ -184,7 +190,11 @@ export default function InspectionPhotoUploader({
       </div>
 
       {combinedError && (
-        <div className="form-alert is-error srams-insp-inline-alert" role="alert">
+        <div
+          className="form-alert is-error srams-insp-inline-alert"
+          role="alert"
+          data-testid="inspection-photo-error"
+        >
           <AdminUiIcon name="alert" size={17} />
           <span>{combinedError}</span>
         </div>
@@ -193,8 +203,9 @@ export default function InspectionPhotoUploader({
       {photos.length === 0 ? (
         <div className="srams-insp-photo-empty" data-testid="inspection-photo-empty">
           <p>
-            No photographs attached yet. You may upload photos now or click <strong>Next</strong> to
-            continue and attach at least {MIN_INSPECTION_PHOTOS} photos before final submission.
+            No photographs uploaded yet. Upload at least{' '}
+            <strong>{MIN_INSPECTION_PHOTOS} photographs</strong> to proceed to Section D (you can
+            still save an incomplete draft anytime).
           </p>
         </div>
       ) : (

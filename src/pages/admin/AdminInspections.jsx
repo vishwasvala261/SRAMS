@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useRouter } from '../../router.jsx';
 import DashboardSidebar from '../../components/admin/dashboard/DashboardSidebar.jsx';
@@ -11,7 +11,12 @@ import {
   listAdminAssignments,
   updateAdminAssignment
 } from '../../services/assignmentService.js';
-import { getPriorityMeta } from '../../components/engineer/inspections/inspectionOptions.js';
+import { listAdminInspections } from '../../services/inspectionService.js';
+import {
+  PRIORITY_OPTIONS,
+  getPriorityMeta
+} from '../../components/engineer/inspections/inspectionOptions.js';
+import { saveInspectionReturnPath } from '../../utils/inspectionNavigation.js';
 import '../../styles/adminDashboard.css';
 
 function StatusBadge({ status }) {
@@ -33,31 +38,68 @@ function DeadlineBadge({ status }) {
   return <span className={`srams-asgn-deadline-pill ${cls}`}>{status}</span>;
 }
 
+function readInitialAdminInspectionFilters() {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get('tab') === 'reports' ? 'reports' : 'scheduled';
+  const parsedPage = Number.parseInt(params.get('page') || '1', 10);
+  const parsedReportPage = Number.parseInt(params.get('rPage') || '1', 10);
+  return {
+    tab,
+    search: params.get('search') || '',
+    engineer: params.get('engineer') || '',
+    status: params.get('status') || '',
+    deadline: params.get('deadline') || '',
+    sort: params.get('sort') === 'desc' ? 'desc' : 'asc',
+    page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1,
+    rSearch: params.get('rSearch') || '',
+    rPriority: params.get('rPriority') || '',
+    rType: params.get('rType') || '',
+    rPage: Number.isFinite(parsedReportPage) && parsedReportPage > 0 ? parsedReportPage : 1
+  };
+}
+
+const REPORTS_PAGE_SIZE = 15;
+
 export default function AdminInspections() {
   const { user, logout } = useAuth();
   const { navigate } = useRouter();
+  const initialFilters = useMemo(() => readInitialAdminInspectionFilters(), []);
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
+  const [activeTab, setActiveTab] = useState(initialFilters.tab);
+
   // Engineers filter & edit modal dropdown data (from existing Engineer Management API)
   const [engineers, setEngineers] = useState([]);
   const [successBanner, setSuccessBanner] = useState('');
 
-  // Table & filter state
+  // Scheduled assignments table & filter state
   const [assignments, setAssignments] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initialFilters.page);
   const [totalPages, setTotalPages] = useState(1);
   const [loadingList, setLoadingList] = useState(true);
   const [listError, setListError] = useState('');
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [engineerFilter, setEngineerFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [deadlineFilter, setDeadlineFilter] = useState('');
-  const [sortDir, setSortDir] = useState('asc');
+  const [searchQuery, setSearchQuery] = useState(initialFilters.search);
+  const [engineerFilter, setEngineerFilter] = useState(initialFilters.engineer);
+  const [statusFilter, setStatusFilter] = useState(initialFilters.status);
+  const [deadlineFilter, setDeadlineFilter] = useState(initialFilters.deadline);
+  const [sortDir, setSortDir] = useState(initialFilters.sort);
+
+  // Submitted inspection reports state (scheduled + independent)
+  const [submittedReports, setSubmittedReports] = useState([]);
+  const [loadingReports, setLoadingReports] = useState(true);
+  const [reportsError, setReportsError] = useState('');
+  const [reportSearch, setReportSearch] = useState(initialFilters.rSearch);
+  const [reportPriority, setReportPriority] = useState(initialFilters.rPriority);
+  const [reportType, setReportType] = useState(initialFilters.rType);
+  const [reportPage, setReportPage] = useState(initialFilters.rPage);
+
+  const didMountFiltersRef = useRef(false);
+  const didMountReportFiltersRef = useRef(false);
 
   // Detail / Edit modal state
   const [selectedAssignment, setSelectedAssignment] = useState(null);
@@ -121,17 +163,113 @@ export default function AdminInspections() {
     [searchQuery, statusFilter, deadlineFilter, engineerFilter, sortDir, page]
   );
 
-  useEffect(() => {
-    if (user?.department_id) {
-      loadEngineers();
+  const loadSubmittedReports = useCallback(async () => {
+    setLoadingReports(true);
+    setReportsError('');
+    try {
+      const items = await listAdminInspections();
+      setSubmittedReports(items);
+    } catch (err) {
+      setReportsError(err?.message || 'Unable to load submitted inspection reports right now.');
+    } finally {
+      setLoadingReports(false);
     }
-  }, [user?.department_id, loadEngineers]);
+  }, []);
 
   useEffect(() => {
     if (user?.department_id) {
-      loadAssignments(1);
+      loadEngineers();
+      loadSubmittedReports();
     }
+  }, [user?.department_id, loadEngineers, loadSubmittedReports]);
+
+  useEffect(() => {
+    if (!user?.department_id) return;
+    if (!didMountFiltersRef.current) {
+      didMountFiltersRef.current = true;
+      loadAssignments(initialFilters.page);
+      return;
+    }
+    loadAssignments(1);
   }, [user?.department_id, searchQuery, statusFilter, deadlineFilter, engineerFilter, sortDir]);
+
+  useEffect(() => {
+    if (!didMountReportFiltersRef.current) {
+      didMountReportFiltersRef.current = true;
+      return;
+    }
+    setReportPage(1);
+  }, [reportSearch, reportPriority, reportType]);
+
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (activeTab === 'reports') params.set('tab', 'reports');
+    if (searchQuery.trim()) params.set('search', searchQuery.trim());
+    if (engineerFilter) params.set('engineer', engineerFilter);
+    if (statusFilter) params.set('status', statusFilter);
+    if (deadlineFilter) params.set('deadline', deadlineFilter);
+    if (sortDir !== 'asc') params.set('sort', sortDir);
+    if (page > 1) params.set('page', String(page));
+    if (reportSearch.trim()) params.set('rSearch', reportSearch.trim());
+    if (reportPriority) params.set('rPriority', reportPriority);
+    if (reportType) params.set('rType', reportType);
+    if (reportPage > 1) params.set('rPage', String(reportPage));
+
+    const qs = params.toString();
+    window.history.replaceState(
+      {},
+      '',
+      qs ? `/admin/inspections?${qs}` : '/admin/inspections'
+    );
+  }, [
+    activeTab,
+    searchQuery,
+    engineerFilter,
+    statusFilter,
+    deadlineFilter,
+    sortDir,
+    page,
+    reportSearch,
+    reportPriority,
+    reportType,
+    reportPage
+  ]);
+
+  const filteredReports = useMemo(() => {
+    const q = reportSearch.trim().toLowerCase();
+    return submittedReports.filter((item) => {
+      if (reportPriority && item.recommended_priority !== reportPriority) return false;
+      if (reportType === 'scheduled' && !item.assignment_id) return false;
+      if (reportType === 'independent' && item.assignment_id) return false;
+      if (!q) return true;
+      return [
+        item.inspection_id,
+        item.road_id,
+        item.road_name,
+        item.road_location,
+        item.engineer_name,
+        item.engineer_id
+      ]
+        .filter(Boolean)
+        .some((val) => String(val).toLowerCase().includes(q));
+    });
+  }, [submittedReports, reportSearch, reportPriority, reportType]);
+
+  const reportTotalPages = Math.max(1, Math.ceil(filteredReports.length / REPORTS_PAGE_SIZE));
+  const safeReportPage = Math.min(reportPage, reportTotalPages);
+  const pagedReports = useMemo(() => {
+    const start = (safeReportPage - 1) * REPORTS_PAGE_SIZE;
+    return filteredReports.slice(start, start + REPORTS_PAGE_SIZE);
+  }, [filteredReports, safeReportPage]);
+
+  const openInspectionDetailPage = useCallback(
+    (inspectionId) => {
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      saveInspectionReturnPath('admin', currentUrl);
+      navigate(`/admin/inspections/${encodeURIComponent(inspectionId)}`);
+    },
+    [navigate]
+  );
 
   const openAssignmentDetail = useCallback(async (assignmentId, startInEdit = false) => {
     setSelectedAssignment({ assignment_id: assignmentId });
@@ -277,6 +415,29 @@ export default function AdminInspections() {
                 <AdminUiIcon name="department" size={15} />
                 <span>{user.department_name}</span>
               </span>
+
+              <div className="srams-insp-filter-row" role="tablist" aria-label="Inspection views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'scheduled'}
+                  className={`srams-insp-filter-pill ${activeTab === 'scheduled' ? 'is-active' : ''}`}
+                  onClick={() => setActiveTab('scheduled')}
+                  data-testid="admin-tab-scheduled"
+                >
+                  Scheduled Assignments ({totalCount})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'reports'}
+                  className={`srams-insp-filter-pill ${activeTab === 'reports' ? 'is-active' : ''}`}
+                  onClick={() => setActiveTab('reports')}
+                  data-testid="admin-tab-reports"
+                >
+                  Submitted Reports ({submittedReports.length})
+                </button>
+              </div>
             </div>
 
             <div className="srams-eng-toolbar-actions">
@@ -304,6 +465,7 @@ export default function AdminInspections() {
           )}
 
           {/* Scheduled Inspections Table */}
+          {activeTab === 'scheduled' ? (
           <section
             className="srams-workspace-card srams-asgn-card"
             aria-labelledby="scheduled-inspections-heading"
@@ -467,7 +629,11 @@ export default function AdminInspections() {
                               <button
                                 type="button"
                                 className="btn btn-outline btn-sm"
-                                onClick={() => openAssignmentDetail(item.assignment_id, false)}
+                                onClick={() =>
+                                  item.status === 'Completed' && item.completed_report_id
+                                    ? openInspectionDetailPage(item.completed_report_id)
+                                    : openAssignmentDetail(item.assignment_id, false)
+                                }
                                 data-testid={`view-assignment-${item.assignment_id}`}
                               >
                                 View
@@ -514,19 +680,219 @@ export default function AdminInspections() {
               </>
             )}
           </section>
+          ) : (
+          <section
+            className="srams-workspace-card srams-asgn-card"
+            aria-labelledby="submitted-reports-heading"
+            data-testid="submitted-reports-section"
+          >
+            <div className="srams-workspace-header">
+              <div>
+                <h2 id="submitted-reports-heading" className="srams-workspace-title">
+                  Submitted Inspection Reports ({filteredReports.length})
+                </h2>
+                <p className="srams-asgn-card-sub">
+                  All completed scheduled and independent field inspection reports submitted in your department.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={loadSubmittedReports}
+                disabled={loadingReports}
+                data-testid="refresh-reports-btn"
+              >
+                Refresh
+              </button>
+            </div>
+
+            <div className="srams-asgn-filters-bar srams-reports-filters-bar">
+              <input
+                type="search"
+                value={reportSearch}
+                onChange={(e) => setReportSearch(e.target.value)}
+                placeholder="Search Inspection ID, Road ID, Road Name, or Engineer..."
+                aria-label="Search submitted inspection reports"
+                data-testid="reports-search-input"
+              />
+
+              <select
+                value={reportType}
+                onChange={(e) => setReportType(e.target.value)}
+                aria-label="Filter by Inspection Type"
+                data-testid="reports-type-select"
+              >
+                <option value="">All Inspection Types</option>
+                <option value="scheduled">Scheduled Inspections</option>
+                <option value="independent">Independent Inspections</option>
+              </select>
+
+              <select
+                value={reportPriority}
+                onChange={(e) => setReportPriority(e.target.value)}
+                aria-label="Filter by Recommended Priority"
+                data-testid="reports-priority-select"
+              >
+                <option value="">All Priorities</option>
+                {PRIORITY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {loadingReports ? (
+              <div className="srams-asgn-empty" data-testid="reports-loading">
+                <p>Loading submitted inspection reports...</p>
+              </div>
+            ) : reportsError ? (
+              <div className="form-alert is-error" role="alert">
+                <AdminUiIcon name="alert" size={18} />
+                <span>{reportsError}</span>
+              </div>
+            ) : pagedReports.length === 0 ? (
+              <div className="srams-asgn-empty" data-testid="reports-empty">
+                <div className="srams-map-empty-icon" aria-hidden="true">
+                  <AdminUiIcon name="clipboard" size={24} />
+                </div>
+                <h3>No submitted inspection reports found</h3>
+                <p>
+                  {reportSearch || reportPriority || reportType
+                    ? 'Try adjusting your search or filter criteria.'
+                    : 'Submitted inspection reports from department engineers will appear here.'}
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="table-responsive">
+                  <table
+                    className="srams-eng-table srams-asgn-table"
+                    data-testid="submitted-reports-table"
+                  >
+                    <thead>
+                      <tr>
+                        <th scope="col">Inspection ID</th>
+                        <th scope="col">Road</th>
+                        <th scope="col">Engineer</th>
+                        <th scope="col">Type</th>
+                        <th scope="col">Recommended Priority</th>
+                        <th scope="col">Date</th>
+                        <th scope="col">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pagedReports.map((rep) => {
+                        const priorityMeta = getPriorityMeta(rep.recommended_priority);
+                        return (
+                          <tr
+                            key={rep.inspection_id}
+                            data-testid={`submitted-report-row-${rep.inspection_id}`}
+                          >
+                            <td>
+                              <strong className="srams-wiz-mono">{rep.inspection_id}</strong>
+                              <div className="srams-asgn-subcell">
+                                {rep.photo_count || 0} photos
+                              </div>
+                            </td>
+                            <td>
+                              <strong>
+                                <span className="srams-wiz-mono">{rep.road_id}</span>
+                                {rep.road_name ? ` — ${rep.road_name}` : ''}
+                              </strong>
+                              <div className="srams-asgn-subcell">{rep.road_location}</div>
+                            </td>
+                            <td>
+                              <strong>{rep.engineer_name}</strong>
+                              <div className="srams-asgn-subcell srams-wiz-mono">
+                                {rep.engineer_id}
+                              </div>
+                            </td>
+                            <td>
+                              <span
+                                className={`srams-asgn-status-pill ${
+                                  rep.assignment_id ? 'is-completed' : 'is-pending'
+                                }`}
+                              >
+                                {rep.assignment_id ? 'Scheduled' : 'Independent'}
+                              </span>
+                            </td>
+                            <td>
+                              {priorityMeta ? (
+                                <span
+                                  className="srams-insp-priority-badge"
+                                  style={{
+                                    backgroundColor: priorityMeta.bg,
+                                    color: priorityMeta.fg,
+                                    borderColor: priorityMeta.fg
+                                  }}
+                                >
+                                  {priorityMeta.title}
+                                </span>
+                              ) : (
+                                rep.recommended_priority || '—'
+                              )}
+                            </td>
+                            <td className="srams-eng-nowrap">
+                              {rep.inspection_date} ({rep.inspection_time})
+                            </td>
+                            <td className="srams-eng-nowrap">
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() => openInspectionDetailPage(rep.inspection_id)}
+                                data-testid={`view-inspection-${rep.inspection_id}`}
+                              >
+                                View
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {reportTotalPages > 1 && (
+                  <div className="srams-asgn-pagination">
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={safeReportPage <= 1}
+                      onClick={() => setReportPage(safeReportPage - 1)}
+                    >
+                      Previous
+                    </button>
+                    <span>
+                      Page {safeReportPage} of {reportTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={safeReportPage >= reportTotalPages}
+                      onClick={() => setReportPage(safeReportPage + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+          )}
         </main>
       </div>
 
       {/* View / Edit / History Modal */}
       {selectedAssignment && (
         <div
-          className="modal-backdrop"
+          className="srams-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-labelledby="asgn-modal-title"
           data-testid="assignment-detail-modal"
         >
-          <div className="modal-panel srams-asgn-modal">
+          <div className="srams-modal-panel srams-asgn-modal">
             <div className="srams-asgn-modal-head">
               <div>
                 <span className="srams-insp-section-tag">
@@ -748,9 +1114,22 @@ export default function AdminInspections() {
                 {/* Linked Inspection Report */}
                 {selectedAssignment.linked_report && (
                   <div className="srams-asgn-report-box" data-testid="linked-inspection-report">
-                    <h4>
-                      Submitted Inspection Report ({selectedAssignment.linked_report.inspection_id})
-                    </h4>
+                    <div className="srams-asgn-report-head">
+                      <h4>
+                        Submitted Inspection Report ({selectedAssignment.linked_report.inspection_id})
+                      </h4>
+                      <button
+                        type="button"
+                        className="btn btn-teal btn-sm"
+                        onClick={() => {
+                          const repId = selectedAssignment.linked_report.inspection_id;
+                          setSelectedAssignment(null);
+                          openInspectionDetailPage(repId);
+                        }}
+                      >
+                        View
+                      </button>
+                    </div>
                     <dl className="srams-asgn-detail-dl">
                       <div>
                         <dt>Damage Assessment</dt>

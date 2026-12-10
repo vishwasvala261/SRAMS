@@ -222,6 +222,15 @@ export function validateInspectionStep(stepId, form, photoCount, inspectionDate)
     return errors;
   }
 
+  if (stepId === 'C') {
+    const uploadedCount = Number(photoCount) || 0;
+    if (uploadedCount < MIN_INSPECTION_PHOTOS) {
+      const remaining = MIN_INSPECTION_PHOTOS - uploadedCount;
+      errors.photographs = `At least ${MIN_INSPECTION_PHOTOS} photographs are required before continuing (${uploadedCount} / ${MIN_INSPECTION_PHOTOS} uploaded — upload ${remaining} more photograph${remaining === 1 ? '' : 's'}).`;
+    }
+    return errors;
+  }
+
   if (stepId === 'D') {
     if (form.is_damage_present !== true && form.is_damage_present !== false) {
       errors.is_damage_present = 'Please indicate whether road damage is present.';

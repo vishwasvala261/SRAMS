@@ -6,6 +6,7 @@ import {
   listEngineerAssignments,
   startEngineerAssignment
 } from '../../services/assignmentService.js';
+import { saveInspectionReturnPath } from '../../utils/inspectionNavigation.js';
 
 function getDisplayInspectionStatus(assignment) {
   if (assignment?.status === 'Completed') return 'Completed';
@@ -204,6 +205,30 @@ export default function MyScheduledInspections() {
                             >
                               {isStarting ? 'Starting...' : 'Start Inspection'}
                             </button>
+                          ) : item.completed_report_id ? (
+                            <div className="srams-asgn-row-actions">
+                              <span
+                                className="srams-asgn-completed-label"
+                                data-testid={`completed-label-${item.assignment_id}`}
+                              >
+                                Report Submitted
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-outline btn-sm"
+                                onClick={() => {
+                                  saveInspectionReturnPath('engineer', '/engineer/inspections/scheduled');
+                                  navigate(
+                                    `/engineer/inspections/${encodeURIComponent(
+                                      item.completed_report_id
+                                    )}`
+                                  );
+                                }}
+                                data-testid={`scheduled-detail-btn-${item.completed_report_id}`}
+                              >
+                                Detail
+                              </button>
+                            </div>
                           ) : (
                             <span
                               className="srams-asgn-completed-label"

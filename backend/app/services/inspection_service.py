@@ -1087,6 +1087,7 @@ class InspectionService:
     ) -> List[Dict[str, object]]:
         """Read-only endpoint for department administrators; drafts are never returned."""
         department_id = self._require_admin_department(auth_user)
+        now_naive = self._now_ist_naive()
         try:
             with self._db.session() as session:
                 rows = session.execute(
@@ -1104,20 +1105,92 @@ class InspectionService:
                     )
                     .order_by(Inspection.submitted_at.desc(), Inspection.id.desc())
                 ).all()
-                return [
-                    self._serialize_inspection(
+
+                asgn_ids = [rec.assignment_id for rec, _, _ in rows if rec.assignment_id]
+                asgn_map: Dict[str, InspectionAssignment] = {}
+                if asgn_ids:
+                    asgn_rows = session.execute(
+                        select(InspectionAssignment).where(
+                            InspectionAssignment.assignment_id.in_(asgn_ids),
+                            InspectionAssignment.department_id == department_id,
+                        )
+                    ).scalars().all()
+                    asgn_map = {a.assignment_id: a for a in asgn_rows}
+
+                items = []
+                for record, eng_name, dept_name in rows:
+                    serialized = self._serialize_inspection(
                         record,
                         eng_name,
                         dept_name,
                         photo_url_prefix="/api/admin/inspections",
                     )
-                    for record, eng_name, dept_name in rows
-                ]
+                    if record.assignment_id and record.assignment_id in asgn_map:
+                        serialized["assignment"] = self._serialize_assignment_ref(
+                            asgn_map[record.assignment_id], now_naive
+                        )
+                    items.append(serialized)
+                return items
         except InspectionError:
             raise
         except SQLAlchemyError as exc:
             logger.exception(
                 "Database error listing submitted department inspections (department=%s)",
+                department_id,
+            )
+            raise InspectionUnavailableError() from exc
+
+    def get_admin_inspection(
+        self, auth_user: Dict[str, object], inspection_id: str
+    ) -> Dict[str, object]:
+        """Department-scoped read-only detail for a submitted inspection (drafts excluded)."""
+        department_id = self._require_admin_department(auth_user)
+        clean_id = (inspection_id or "").strip().upper()
+        if not clean_id:
+            raise InspectionNotFoundError()
+        now_naive = self._now_ist_naive()
+        try:
+            with self._db.session() as session:
+                row = session.execute(
+                    select(Inspection, Engineer.full_name, Department.department_name)
+                    .join(Engineer, Engineer.engineer_id == Inspection.engineer_id)
+                    .join(Department, Department.department_id == Inspection.department_id)
+                    .options(
+                        selectinload(Inspection.damage_types),
+                        selectinload(Inspection.safety_hazards),
+                        selectinload(Inspection.photographs),
+                    )
+                    .where(
+                        Inspection.inspection_id == clean_id,
+                        Inspection.department_id == department_id,
+                        Inspection.status == STATUS_SUBMITTED,
+                    )
+                ).first()
+                if row is None:
+                    raise InspectionNotFoundError()
+                record, eng_name, dept_name = row
+                result = self._serialize_inspection(
+                    record,
+                    eng_name,
+                    dept_name,
+                    photo_url_prefix="/api/admin/inspections",
+                )
+                if record.assignment_id:
+                    asgn = session.execute(
+                        select(InspectionAssignment).where(
+                            InspectionAssignment.assignment_id == record.assignment_id,
+                            InspectionAssignment.department_id == department_id,
+                        )
+                    ).scalar_one_or_none()
+                    if asgn is not None:
+                        result["assignment"] = self._serialize_assignment_ref(asgn, now_naive)
+                return result
+        except InspectionError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception(
+                "Database error loading submitted inspection detail (%s, department=%s)",
+                clean_id,
                 department_id,
             )
             raise InspectionUnavailableError() from exc

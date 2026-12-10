@@ -30,6 +30,7 @@ import {
 } from '../../services/inspectionService.js';
 import { checkRoadAssignmentWarning } from '../../services/assignmentService.js';
 import { useRouter } from '../../router.jsx';
+import { saveInspectionReturnPath } from '../../utils/inspectionNavigation.js';
 
 function toggleCheckboxValue(currentList = [], value) {
   if (currentList.includes(value)) {
@@ -84,6 +85,7 @@ export default function NewInspection() {
   const [busyPhotoId, setBusyPhotoId] = useState('');
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [isDirty, setIsDirty] = useState(false);
   const [pendingNavTarget, setPendingNavTarget] = useState('');
 
@@ -174,7 +176,10 @@ export default function NewInspection() {
           setIsDirty(false);
 
           if (existing.status === 'SUBMITTED') {
-            setSubmittedRecord(existing);
+            navigate(`/engineer/inspections/${encodeURIComponent(existing.inspection_id)}`, {
+              replace: true
+            });
+            return;
           } else {
             // Compute how far the saved draft can reach without bypassing required validation
             let highestValidReach = 1;
@@ -442,6 +447,15 @@ export default function NewInspection() {
       const activeDraftId = await ensureDraftCreated();
       const updated = await uploadInspectionPhotos(activeDraftId, files);
       syncFromServerRecord(updated);
+      if ((updated.photographs?.length || 0) >= MIN_INSPECTION_PHOTOS) {
+        setFieldErrors((prev) => {
+          if (!prev.photographs) return prev;
+          const next = { ...prev };
+          delete next.photographs;
+          return next;
+        });
+        setBanner((prev) => (prev.type === 'error' ? { type: '', text: '' } : prev));
+      }
     } catch (err) {
       setFieldErrors((prev) => ({
         ...prev,
@@ -506,7 +520,9 @@ export default function NewInspection() {
       setFieldErrors((prev) => ({ ...prev, ...stepErrors }));
       setBanner({
         type: 'error',
-        text: 'Please complete the required fields in this section before continuing.'
+        text:
+          stepErrors.photographs ||
+          'Please complete the required fields in this section before continuing.'
       });
       return;
     }
@@ -575,7 +591,7 @@ export default function NewInspection() {
       setFieldErrors(allErrors);
       const firstErrorKey = Object.keys(allErrors)[0];
       const targetStep = STEP_INDEX_BY_FIELD[firstErrorKey];
-      if (typeof targetStep === 'number' && targetStep !== 2) {
+      if (typeof targetStep === 'number') {
         setStepIndex(targetStep);
       }
       setBanner({
@@ -593,7 +609,8 @@ export default function NewInspection() {
   };
 
   const handleConfirmSubmit = async () => {
-    if (submitting) return;
+    if (submittingRef.current || submitting) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setBanner({ type: '', text: '' });
     try {
@@ -609,7 +626,6 @@ export default function NewInspection() {
       setShowSubmitConfirm(false);
       setIsDirty(false);
       window.history.replaceState({}, '', '/engineer/inspections/form');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setShowSubmitConfirm(false);
       if (err?.fieldErrors && Object.keys(err.fieldErrors).length > 0) {
@@ -625,6 +641,7 @@ export default function NewInspection() {
         text: err?.message || 'Unable to submit the inspection right now. Please try again.'
       });
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -707,14 +724,28 @@ export default function NewInspection() {
             </button>
           </div>
         ) : isSubmittedScreen ? (
-          <InspectionSubmissionSuccess
-            inspection={submittedRecord}
-            onReturnPortal={() => navigate('/engineer/dashboard')}
-            onViewMyInspections={() => navigate('/engineer/inspections')}
-            onStartNewInspection={() => {
-              navigate('/engineer/inspections/new');
-            }}
-          />
+          <>
+            <InspectionReviewScreen
+              initContext={initContext}
+              inspectionId={submittedRecord.inspection_id}
+              form={form}
+              photos={photos}
+            />
+            <InspectionSubmissionSuccess
+              inspection={submittedRecord}
+              onViewInspection={() => {
+                saveInspectionReturnPath('engineer', '/engineer/inspections?tab=SUBMITTED');
+                navigate(
+                  `/engineer/inspections/${encodeURIComponent(submittedRecord.inspection_id)}`
+                );
+              }}
+              onViewMyInspections={() => navigate('/engineer/inspections?tab=SUBMITTED')}
+              onReturnPortal={() => navigate('/engineer/dashboard')}
+              onStartNewInspection={() => {
+                navigate('/engineer/inspections/new');
+              }}
+            />
+          </>
         ) : (
           <>
             <InspectionWizardStepper
@@ -1514,13 +1545,13 @@ export default function NewInspection() {
       {/* Submission Confirmation Modal */}
       {showSubmitConfirm && (
         <div
-          className="modal-backdrop"
+          className="srams-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-submit-title"
           data-testid="confirm-submit-modal"
         >
-          <div className="modal-panel srams-insp-confirm-modal">
+          <div className="srams-modal-panel srams-insp-confirm-modal">
             <h3 id="confirm-submit-title">Confirm Inspection Submission</h3>
             <p>
               You are about to submit inspection record{' '}
@@ -1555,13 +1586,13 @@ export default function NewInspection() {
       {/* Unsaved changes confirmation modal */}
       {pendingNavTarget && (
         <div
-          className="modal-backdrop"
+          className="srams-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-labelledby="unsaved-leave-title"
           data-testid="unsaved-changes-modal"
         >
-          <div className="modal-panel srams-insp-confirm-modal">
+          <div className="srams-modal-panel srams-insp-confirm-modal">
             <h3 id="unsaved-leave-title">Leave Without Saving?</h3>
             <p>
               You have unsaved changes in this inspection form. Save a draft first if you want to

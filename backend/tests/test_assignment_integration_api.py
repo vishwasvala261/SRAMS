@@ -339,6 +339,18 @@ def test_duplicate_active_road_blocking_completion_release_and_concurrency(app, 
     )
     assert sub_res.status_code == 200
 
+    # Admin & Engineer detail endpoints include linked assignment metadata for scheduled inspection
+    adm_detail = c_a1.get(f"/api/admin/inspections/{insp_id}")
+    assert adm_detail.status_code == 200
+    adm_insp = adm_detail.get_json()["inspection"]
+    assert adm_insp["assignment"]["assignment_id"] == asgn_id
+    assert adm_insp["assignment"]["status"] == ASSIGNMENT_STATUS_COMPLETED
+    assert adm_insp["assignment"]["deadline_status"] in {"On Time", "Missed"}
+
+    eng_detail = c_eng_a1.get(f"/api/engineer/inspections/{insp_id}")
+    assert eng_detail.status_code == 200
+    assert eng_detail.get_json()["inspection"]["assignment"]["assignment_id"] == asgn_id
+
     # Now a NEW scheduled assignment for the same road succeeds cleanly
     re_sched = c_a1.post(
         "/api/admin/inspections/assignments",

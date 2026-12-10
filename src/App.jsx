@@ -9,11 +9,13 @@ import AdminLogin from './pages/admin/AdminLogin.jsx';
 import AdminPortal from './pages/admin/AdminPortal.jsx';
 import AdminDashboard from './pages/admin/AdminDashboard.jsx';
 import AdminInspections from './pages/admin/AdminInspections.jsx';
+import AdminInspectionDetail from './pages/admin/AdminInspectionDetail.jsx';
 import AdminScheduleInspection from './pages/admin/AdminScheduleInspection.jsx';
 import EngineerManagement from './pages/admin/EngineerManagement.jsx';
 import EngineerLogin from './pages/engineer/EngineerLogin.jsx';
 import EngineerDashboard from './pages/engineer/EngineerDashboard.jsx';
 import EngineerDetails from './pages/engineer/EngineerDetails.jsx';
+import EngineerInspectionDetail from './pages/engineer/EngineerInspectionDetail.jsx';
 import EngineerNotifications from './pages/engineer/EngineerNotifications.jsx';
 import MyInspections from './pages/engineer/MyInspections.jsx';
 import MyScheduledInspections from './pages/engineer/MyScheduledInspections.jsx';
@@ -79,6 +81,17 @@ function AppRoutes() {
     );
   }
 
+  if (pathname.startsWith('/admin/inspections/')) {
+    const rawSegment = pathname.slice('/admin/inspections/'.length);
+    if (rawSegment && rawSegment !== 'new' && !rawSegment.includes('/')) {
+      return (
+        <ProtectedAdminRoute>
+          <AdminInspectionDetail inspectionId={decodeURIComponent(rawSegment)} />
+        </ProtectedAdminRoute>
+      );
+    }
+  }
+
   if (pathname === '/engineer/login') {
     return <EngineerLogin />;
   }
@@ -123,6 +136,23 @@ function AppRoutes() {
         <MyInspections />
       </ProtectedEngineerRoute>
     );
+  }
+
+  if (pathname.startsWith('/engineer/inspections/')) {
+    const rawSegment = pathname.slice('/engineer/inspections/'.length);
+    if (
+      rawSegment &&
+      rawSegment !== 'new' &&
+      rawSegment !== 'scheduled' &&
+      rawSegment !== 'form' &&
+      !rawSegment.includes('/')
+    ) {
+      return (
+        <ProtectedEngineerRoute>
+          <EngineerInspectionDetail inspectionId={decodeURIComponent(rawSegment)} />
+        </ProtectedEngineerRoute>
+      );
+    }
   }
 
   if (pathname === '/engineer/assessment') {

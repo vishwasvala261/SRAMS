@@ -235,6 +235,22 @@ def list_department_submitted_inspections():
     return _json_no_store({"success": True, "inspections": inspections}, status=200)
 
 
+@bp.get("/api/admin/inspections/<inspection_id>")
+@require_admin_auth
+def get_admin_inspection(inspection_id: str):
+    auth_user = g.admin_auth["user"]
+    try:
+        inspection = _service().get_admin_inspection(auth_user, inspection_id)
+    except InspectionError as exc:
+        return _error_response(exc.status, exc.code, exc.message, exc.fields)
+    except Exception:
+        current_app.logger.exception("Unexpected error loading admin inspection %s", inspection_id)
+        return _error_response(
+            500, "INSPECTION_FETCH_FAILED", "Unable to load inspection details right now."
+        )
+    return _json_no_store({"success": True, "inspection": inspection}, status=200)
+
+
 @bp.get("/api/admin/inspections/<inspection_id>/photos/<photo_id>")
 @require_admin_auth
 def serve_admin_inspection_photo(inspection_id: str, photo_id: str):

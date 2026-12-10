@@ -502,6 +502,18 @@ def test_cross_engineer_and_admin_department_isolation_plus_sequence_numbering(a
     assert env["admin_a_client"].get(f"/api/admin/inspections/{d2}/photos/{photo_id_d2}").status_code == 200
     assert env["admin_b_client"].get(f"/api/admin/inspections/{d2}/photos/{photo_id_d2}").status_code == 404
 
+    # Admin A can fetch full detail of submitted d2 (without fabricated assignment info); draft & cross-dept return 404
+    detail_a = env["admin_a_client"].get(f"/api/admin/inspections/{d2}")
+    assert detail_a.status_code == 200
+    detail_payload = detail_a.get_json()["inspection"]
+    assert detail_payload["inspection_id"] == d2
+    assert detail_payload["additional_location_details"] == "Eastbound lane near pedestrian crossing"
+    assert detail_payload["recommended_priority"] == "High"
+    assert detail_payload["photo_count"] == 5
+    assert "assignment" not in detail_payload
+    assert env["admin_a_client"].get(f"/api/admin/inspections/{d1}").status_code == 404
+    assert env["admin_b_client"].get(f"/api/admin/inspections/{d2}").status_code == 404
+
     # Verify DB counter row
     with database.session() as session:
         ctr = session.execute(
