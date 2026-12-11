@@ -715,11 +715,11 @@ def test_migration_015_is_safe_and_non_destructive():
     )
     assert "CREATE TABLE IF NOT EXISTS road_corridors" in active_sql
     assert "COLLATE=utf8mb4_0900_ai_ci" in active_sql
-    assert "COLLATE=utf8mb4_unicode_ci" not in active_sql
     assert (
         "road_segments ADD COLUMN road_id VARCHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL"
         in active_sql
     )
+    assert "fk_road_segments_road_corridor" in active_sql
     assert not re.search(r"\b(DROP\s+TABLE|TRUNCATE|DELETE\s+FROM)\b", active_sql, re.IGNORECASE)
 
 

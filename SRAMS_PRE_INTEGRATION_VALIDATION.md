@@ -82,7 +82,7 @@ All 6 failures in Codebase A (`107 passed, 6 failed` out of 113) occur in `test_
 ## 4. Configuration Merge Plan
 
 - **Retain Codebase A's `backend/app/config.py` loader:** Uses `os.path.join(BACKEND_DIR, ".env")` with `load_dotenv(..., interpolate=False, override=True)` so `$` in passwords/keys is preserved literally.
-- **Reject Codebase B's hardcoded path:** Do **not** import `EXTERNAL_ENV_PATH = Path(r"D:\Siddhant_SY_VIT\EDI_1\env\.env")` from B.
+- **Reject Codebase B's hardcoded path:** Do **not** import `EXTERNAL_ENV_PATH = Path(r"<EDI_1>\env\.env")` from B.
 - **Merge GIS env vars:** Add any GIS-specific environment variables from B (e.g., `AUTH_SECRET_KEY`, `AUTH_TOKEN_MAX_AGE_SECONDS`, tile/OSM config) into A's `config.py` and `backend/.env.example` using `os.getenv(...)` with safe defaults.
 
 ---

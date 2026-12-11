@@ -8,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Double,
     ForeignKey,
     Index,
     Integer,
@@ -46,6 +47,7 @@ class Inspection(Base):
         Index("ix_inspections_dept_status", "department_id", "status"),
         Index("ix_inspections_road_id", "road_id"),
         Index("ix_inspections_assignment_id", "assignment_id"),
+        Index("ix_inspections_road_segment_id", "road_segment_id"),
         {"mysql_charset": "utf8mb4", "mysql_engine": "InnoDB"},
     )
 
@@ -53,7 +55,12 @@ class Inspection(Base):
     inspection_id: Mapped[str] = mapped_column(String(32), nullable=False)
     assignment_id: Mapped[Optional[str]] = mapped_column(
         String(32),
-        ForeignKey("inspection_assignments.assignment_id", ondelete="SET NULL", onupdate="CASCADE"),
+        ForeignKey(
+            "inspection_assignments.assignment_id",
+            name="fk_inspections_assignment_id",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
     submitted_assignment_key: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
@@ -77,6 +84,30 @@ class Inspection(Base):
     road_name: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     road_location: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     additional_location_details: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    road_segment_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey(
+            "road_segments.segment_id",
+            name="fk_inspections_road_segment",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
+        nullable=True,
+    )
+    latitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    location_match_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    location_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    admin_region_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    admin_region_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    match_distance_m: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    actual_latitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    actual_longitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    actual_gps_accuracy_m: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    actual_location_captured_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    actual_location_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    assigned_actual_distance_m: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    actual_location_review_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
 
     # Section D - Damage Assessment
     is_damage_present: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)

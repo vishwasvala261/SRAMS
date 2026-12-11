@@ -404,6 +404,71 @@ def test_strict_submission_validation_and_minimum_five_photos(app):
     assert edit_after.status_code == 409
 
 
+def test_actual_gps_submission_persists_distance_and_review_status(app, clock, database):
+    env = _setup_two_engineers(app)
+    client, _engineer_id, csrf = env["eng_a1"]
+
+    draft_response = client.post(
+        "/api/engineer/inspections/draft",
+        json=_complete_payload(),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert draft_response.status_code == 200
+    inspection_id = draft_response.get_json()["inspection"]["inspection_id"]
+
+    # This is an isolated SQLite fixture; give the draft a scheduled coordinate so
+    # submission can verify assigned-versus-actual distance without live data.
+    with database.session() as session, session.begin():
+        record = session.execute(
+            select(Inspection).where(Inspection.inspection_id == inspection_id)
+        ).scalar_one()
+        record.latitude = 18.52
+        record.longitude = 73.85
+
+    _upload_sample_photos(client, csrf, inspection_id, count=5)
+    invalid = client.post(
+        f"/api/engineer/inspections/{inspection_id}/submit",
+        json=_complete_payload(
+            actual_latitude=91,
+            actual_longitude=73.85,
+            actual_gps_accuracy_m=8.5,
+            actual_location_captured_at="2026-12-07T12:00:00+05:30",
+            actual_location_source="gps",
+        ),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert invalid.status_code == 400
+    assert "actual_latitude" in invalid.get_json()["error"]["fields"]
+
+    submitted = client.post(
+        f"/api/engineer/inspections/{inspection_id}/submit",
+        json=_complete_payload(
+            actual_latitude=18.5201,
+            actual_longitude=73.8501,
+            actual_gps_accuracy_m=8.5,
+            actual_location_captured_at="2026-12-07T12:00:00+05:30",
+            actual_location_source="gps",
+        ),
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert submitted.status_code == 200, submitted.get_json()
+    result = submitted.get_json()["inspection"]
+    assert result["actual_latitude"] == 18.5201
+    assert result["actual_longitude"] == 73.8501
+    assert result["actual_gps_accuracy_m"] == 8.5
+    assert result["actual_location_source"] == "gps"
+    assert result["assigned_actual_distance_m"] is not None
+    assert 0 < result["assigned_actual_distance_m"] < 100
+    assert result["actual_location_review_status"] == "WITHIN_THRESHOLD"
+
+    with database.session() as session:
+        persisted = session.execute(
+            select(Inspection).where(Inspection.inspection_id == inspection_id)
+        ).scalar_one()
+        assert persisted.actual_location_review_status == "WITHIN_THRESHOLD"
+        assert persisted.actual_location_captured_at is not None
+
+
 def test_no_maintenance_required_allows_omitted_deadline(app):
     env = _setup_two_engineers(app)
     c_a1, _, csrf_a1 = env["eng_a1"]

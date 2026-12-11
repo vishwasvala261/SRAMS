@@ -10,7 +10,7 @@ recovery verification (`phase="prepare"` -> restart MySQL80 -> `phase="verify-re
 """
 
 import os
-from typing import Dict
+from typing import Dict, Optional
 
 from sqlalchemy import text
 
@@ -122,7 +122,7 @@ def _inspect_probe_data(conn):
 
 def verify_mysql_external_tablespace(
     database: Database,
-    data_directory: str = "D:/SRAMS_MYSQL_DATA",
+    data_directory: Optional[str] = None,
     phase: str = "all",
 ) -> Dict[str, object]:
     """
@@ -138,13 +138,19 @@ def verify_mysql_external_tablespace(
         raise RuntimeError(
             "MySQL database is not configured in process env or external .env."
         )
+    if not data_directory:
+        raise RuntimeError(
+            "An external tablespace directory is required; configure "
+            "GIS_MYSQL_DATA_DIRECTORY or pass --data-dir."
+        )
 
     if phase not in {"all", "prepare", "verify-recovery"}:
         raise ValueError(f"Unsupported verification phase: {phase}")
 
-    norm_dir = os.path.abspath(data_directory).replace("\\", "/")
-    if not norm_dir.upper().startswith("D:/"):
-        raise ValueError(f"Expected a D: directory for GIS tablespace, got: {norm_dir}")
+    expanded_dir = os.path.expanduser(data_directory)
+    if not os.path.isabs(expanded_dir):
+        raise ValueError("GIS tablespace directory must be an absolute path.")
+    norm_dir = os.path.abspath(expanded_dir).replace("\\", "/")
 
     with database.engine.begin() as conn:
         dialect = conn.dialect.name

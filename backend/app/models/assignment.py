@@ -6,6 +6,7 @@ from typing import List, Optional
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Double,
     ForeignKey,
     Index,
     Integer,
@@ -49,6 +50,7 @@ class InspectionAssignment(Base):
         Index("ix_assignments_status", "status"),
         Index("ix_assignments_deadline", "deadline"),
         Index("ix_assignments_dept_status_deadline", "department_id", "status", "deadline"),
+        Index("ix_assignments_road_segment_id", "road_segment_id"),
         {"mysql_charset": "utf8mb4", "mysql_engine": "InnoDB"},
     )
 
@@ -59,10 +61,27 @@ class InspectionAssignment(Base):
         ForeignKey("departments.department_id", ondelete="RESTRICT", onupdate="CASCADE"),
         nullable=False,
     )
-    road_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    normalized_road_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    road_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    normalized_road_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     road_name: Mapped[str] = mapped_column(String(150), nullable=False)
     location: Mapped[str] = mapped_column(String(255), nullable=False)
+    road_segment_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey(
+            "road_segments.segment_id",
+            name="fk_assignments_road_segment",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
+        nullable=True,
+    )
+    latitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
+    location_match_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    location_source: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    admin_region_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    admin_region_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    match_distance_m: Mapped[Optional[float]] = mapped_column(Double, nullable=True)
 
     assigned_engineer_id: Mapped[str] = mapped_column(
         String(32),

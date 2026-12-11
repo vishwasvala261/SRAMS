@@ -3,27 +3,30 @@ Citizen report matching, duplicate report grouping, image privacy redaction,
 road physical condition aggregation, and maintenance priority computation.
 """
 
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import math
 import os
 import uuid
-from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from shapely import wkt as shapely_wkt
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 
+from ..models.auth_roles import RoadMaintenanceAction
 from ..models.gis import (
     AiDetectionResult,
     CitizenReport,
     ImagePrivacyRecord,
     RoadAssessment,
     RoadSegment,
+    road_segment_load_options,
 )
 from ..models.gis_types import bbox_filter_clause
 from .constants import (
+    ASSESSMENT_AI_ESTIMATED,
     ASSESSMENT_ALGORITHM_VERSION,
     ASSESSMENT_INSUFFICIENT,
     ASSESSMENT_UNVERIFIED,
@@ -38,11 +41,38 @@ from .constants import (
     PRIORITY_MEDIUM,
     PRIORITY_UNASSESSED,
     PRIVACY_PROCESSOR_VERSION,
+    RHI_WEIGHTS,
     ROAD_IMPORTANCE_WEIGHTS,
 )
 from .geometry_utils import haversine_distance_m, local_bearing_deg, point_to_line_distance_m
 
-SEVERITY_SCORES = {"low": 1.0, "moderate": 2.0, "medium": 2.0, "high": 3.0, "severe": 3.5, "critical": 4.0}
+SEVERITY_SCORES = {
+    "low": 1.0,
+    "moderate": 2.0,
+    "medium": 2.0,
+    "high": 3.0,
+    "severe": 3.5,
+    "critical": 4.0,
+}
+
+_SURFACE_VULNERABILITY = {
+    "concrete": 0.10,
+    "pcc": 0.10,
+    "asphalt": 0.15,
+    "bitumen": 0.15,
+    "paved": 0.20,
+    "paving_stones": 0.35,
+    "sett": 0.40,
+    "cobblestone": 0.45,
+    "compacted": 0.60,
+    "fine_gravel": 0.65,
+    "gravel": 0.70,
+    "unpaved": 0.80,
+    "dirt": 0.85,
+    "earth": 0.85,
+    "mud": 0.90,
+    "sand": 0.90,
+}
 
 
 def _utc_now() -> datetime:
@@ -81,17 +111,21 @@ def match_report_to_segment(
             return {"status": "unmatched_low_accuracy", "segment_id": None, "distance_m": None}
 
     dlon, dlat = _degree_buffer(search_radius_m, latitude)
-    stmt = select(RoadSegment).where(
-        RoadSegment.active.is_(True),
-        RoadSegment.network_layer == "motorable",
-        bbox_filter_clause(
-            RoadSegment,
-            longitude - dlon,
-            latitude - dlat,
-            longitude + dlon,
-            latitude + dlat,
-            dialect_name,
-        ),
+    stmt = (
+        select(RoadSegment)
+        .options(*road_segment_load_options(session))
+        .where(
+            RoadSegment.active.is_(True),
+            RoadSegment.network_layer == "motorable",
+            bbox_filter_clause(
+                RoadSegment,
+                longitude - dlon,
+                latitude - dlat,
+                longitude + dlon,
+                latitude + dlat,
+                dialect_name,
+            ),
+        )
     )
     candidates = session.execute(stmt).scalars().all()
     if not candidates:
@@ -237,10 +271,335 @@ def compute_perceptual_digest(image_bytes: Optional[bytes]) -> Optional[str]:
     return hashlib.sha256(image_bytes).hexdigest()[:32]
 
 
+def _surface_vulnerability_score(surface: Optional[str]) -> Tuple[float, str]:
+    clean = str(surface or "").strip().lower()
+    if not clean:
+        return 0.35, "missing_neutral"
+    for key, val in _SURFACE_VULNERABILITY.items():
+        if key in clean:
+            return val, "measured"
+    return 0.35, "estimated_unknown_surface"
+
+
+def _rhi_grade(score: Optional[float]) -> str:
+    if score is None:
+        return "unassessed"
+    if score >= 85.0:
+        return "A"
+    if score >= 70.0:
+        return "B"
+    if score >= 50.0:
+        return "C"
+    if score >= 30.0:
+        return "D"
+    return "F"
+
+
+def _fetch_maintenance_actions(session: Session, segment_id: str) -> List[RoadMaintenanceAction]:
+    try:
+        insp = sa_inspect(session.get_bind())
+        if not insp.has_table("road_maintenance_actions"):
+            return []
+        return (
+            session.execute(
+                select(RoadMaintenanceAction)
+                .where(RoadMaintenanceAction.segment_id == segment_id)
+                .order_by(RoadMaintenanceAction.created_at.desc())
+                .limit(50)
+            )
+            .scalars()
+            .all()
+        )
+    except Exception:
+        return []
+
+
+def compute_segment_rhi_breakdown(
+    session: Session,
+    segment: RoadSegment,
+    *,
+    reports: Optional[List[CitizenReport]] = None,
+    detections: Optional[List[AiDetectionResult]] = None,
+    maintenance_actions: Optional[List[RoadMaintenanceAction]] = None,
+) -> Dict[str, Any]:
+    """
+    Compute explainable, reproducible multi-factor Road Health Index (RHI v2, `0..100` where
+    `100` is healthy) separately from urgency (`priority_score`, `0..100` where higher is urgent).
+    Separates verified engineer inspections, AI damage detections, and citizen complaints.
+    """
+    if reports is None:
+        reports = (
+            session.execute(
+                select(CitizenReport).where(CitizenReport.segment_id == segment.segment_id)
+            )
+            .scalars()
+            .all()
+        )
+    if detections is None:
+        if reports:
+            rep_ids = [r.report_id for r in reports]
+            detections = (
+                session.execute(
+                    select(AiDetectionResult).where(AiDetectionResult.report_id.in_(rep_ids))
+                )
+                .scalars()
+                .all()
+            )
+        else:
+            detections = []
+    if maintenance_actions is None:
+        maintenance_actions = _fetch_maintenance_actions(session, segment.segment_id)
+
+    verified_actions = [
+        a for a in maintenance_actions if str(a.actor_role or "").lower() == "civil_engineer"
+    ]
+    latest_action = maintenance_actions[0] if maintenance_actions else None
+    latest_completed = next(
+        (a for a in maintenance_actions if str(a.work_status or "").lower() == "completed"),
+        None,
+    )
+    open_actions = [
+        a
+        for a in maintenance_actions
+        if str(a.work_status or "").lower() in {"reported", "scheduled", "in_progress"}
+    ]
+
+    ai_only_detections = [
+        d
+        for d in detections
+        if str(d.model_version or "") != "citizen_issue_tag" and float(d.confidence or 0.0) >= 0.25
+    ]
+    citizen_tags = [
+        d for d in detections if str(d.model_version or "") == "citizen_issue_tag"
+    ]
+
+    # Deduplicate AI detections per report duplicate cluster
+    report_to_group = {r.report_id: (r.duplicate_group_id or r.report_id) for r in reports}
+    report_submitted_at = {r.report_id: r.submitted_at for r in reports}
+    unique_ai_groups: Dict[str, List[AiDetectionResult]] = {}
+    post_repair_ai_groups: Dict[str, List[AiDetectionResult]] = {}
+    completed_cutoff = latest_completed.created_at if latest_completed is not None else None
+
+    for det in ai_only_detections:
+        grp = report_to_group.get(det.report_id, det.report_id)
+        unique_ai_groups.setdefault(grp, []).append(det)
+        sub_at = report_submitted_at.get(det.report_id)
+        if completed_cutoff is None or (sub_at is not None and sub_at > completed_cutoff):
+            post_repair_ai_groups.setdefault(grp, []).append(det)
+
+    # Determine evidence source authority without conflating AI and engineer inspections
+    latest_verified = verified_actions[0] if verified_actions else None
+    has_engineer_verification = latest_verified is not None or (
+        str(segment.assessment_status or "").lower() == ASSESSMENT_VERIFIED
+        and segment.condition in {CONDITION_GREEN, CONDITION_YELLOW, CONDITION_RED}
+    )
+
+    importance_val = float(ROAD_IMPORTANCE_WEIGHTS.get(segment.highway or "", 0.35))
+    surface_vuln, surface_status = _surface_vulnerability_score(segment.surface)
+
+    today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    has_overdue_maintenance = any(
+        (a.scheduled_date and str(a.scheduled_date) < today_iso) for a in open_actions
+    )
+    active_groups_map = (
+        post_repair_ai_groups if latest_completed is not None else unique_ai_groups
+    )
+
+    max_sev_score = 0.0
+    max_det_conf = 0.0
+    total_weighted = 0.0
+    for grp_dets in active_groups_map.values():
+        best_det = max(
+            grp_dets,
+            key=lambda d: SEVERITY_SCORES.get(str(d.severity or "").lower(), 1.0)
+            * float(d.confidence or 0.0),
+        )
+        conf_val = min(1.0, max(0.0, float(best_det.confidence or 0.0)))
+        sev_val = SEVERITY_SCORES.get(str(best_det.severity or "").lower(), 1.0)
+        max_sev_score = max(max_sev_score, sev_val)
+        max_det_conf = max(max_det_conf, conf_val)
+        total_weighted += sev_val * conf_val
+
+    valid_groups = len(active_groups_map)
+
+    if not has_engineer_verification and valid_groups == 0:
+        evidence_cls = "citizen_complaint_only" if (reports or citizen_tags) else "unverified"
+        status_out = ASSESSMENT_INSUFFICIENT if (reports or citizen_tags) else ASSESSMENT_UNVERIFIED
+        return {
+            "algorithm_version": ASSESSMENT_ALGORITHM_VERSION,
+            "rhi_score": None,
+            "rhi_grade": "unassessed",
+            "condition": CONDITION_GREY,
+            "assessment_status": status_out,
+            "priority_score": None,
+            "maintenance_priority": PRIORITY_UNASSESSED,
+            "evidence_classification": evidence_cls,
+            "verified_by_engineer": False,
+            "ai_detection_count": len(ai_only_detections),
+            "citizen_report_count": len(reports),
+            "citizen_tag_count": len(citizen_tags),
+            "unique_damage_groups": 0,
+            "maintenance_actions_count": len(maintenance_actions),
+            "weights": dict(RHI_WEIGHTS),
+            "factors": [
+                {
+                    "key": "evidence_sufficiency",
+                    "label": "Inspection & AI Damage Evidence",
+                    "raw_value": len(reports),
+                    "weight": RHI_WEIGHTS["defect_severity"],
+                    "impact": 0.0,
+                    "data_status": "missing" if not reports else "unverified_citizen_only",
+                },
+                {
+                    "key": "surface_vulnerability",
+                    "label": "Road Surface Resilience",
+                    "raw_value": segment.surface or "unknown",
+                    "weight": RHI_WEIGHTS["surface_vulnerability"],
+                    "impact": 0.0,
+                    "data_status": surface_status,
+                },
+            ],
+        }
+
+    # Combine verified engineer assessment and/or AI damage telemetry
+    avg_weighted = (total_weighted / valid_groups) if valid_groups > 0 else 0.0
+    max_damage_ratio = min(1.0, (max_sev_score / 3.5) * max(0.5, max_det_conf)) if valid_groups else 0.0
+    avg_damage_ratio = min(1.0, avg_weighted / 2.8) if valid_groups else 0.0
+    ai_damage_ratio = (0.65 * max_damage_ratio) + (0.35 * avg_damage_ratio)
+
+    verified_cond = (
+        str(latest_verified.new_condition).lower()
+        if latest_verified is not None and latest_verified.new_condition
+        else (str(segment.condition).lower() if has_engineer_verification else None)
+    )
+    verified_cond_ratio = {"red": 0.90, "yellow": 0.45, "green": 0.05}.get(verified_cond or "", None)
+
+    if verified_cond_ratio is not None and valid_groups > 0:
+        # Both verified engineer inspection and post-inspection/active AI signals exist
+        combined_damage_ratio = max(verified_cond_ratio * 0.70 + ai_damage_ratio * 0.30, ai_damage_ratio if verified_cond == "green" and post_repair_ai_groups else verified_cond_ratio)
+        evidence_cls = "verified_plus_ai_telemetry"
+    elif verified_cond_ratio is not None:
+        combined_damage_ratio = verified_cond_ratio
+        evidence_cls = "verified_engineer_inspection"
+    else:
+        combined_damage_ratio = ai_damage_ratio
+        evidence_cls = "ai_detection_unverified"
+
+    defect_penalty = round(combined_damage_ratio * (RHI_WEIGHTS["defect_severity"] * 100.0), 2)
+    density_penalty = round((min(valid_groups, 5) / 5.0) * (RHI_WEIGHTS["evidence_density"] * 100.0), 2)
+    surface_penalty = round(surface_vuln * (RHI_WEIGHTS["surface_vulnerability"] * 100.0), 2)
+
+    maintenance_delta = 0.0
+    if latest_completed is not None and not post_repair_ai_groups and verified_cond == CONDITION_GREEN:
+        maintenance_delta = -6.0  # verified repair completed with no new distress
+    elif has_overdue_maintenance:
+        maintenance_delta = RHI_WEIGHTS["maintenance_mitigation"] * 100.0
+    elif open_actions:
+        maintenance_delta = round(RHI_WEIGHTS["maintenance_mitigation"] * 50.0, 2)
+
+    raw_rhi = 100.0 - defect_penalty - density_penalty - surface_penalty - maintenance_delta
+    rhi_score = round(max(0.0, min(100.0, raw_rhi)), 2)
+
+    # Determine Condition (red|yellow|green)
+    if verified_cond in {CONDITION_RED, CONDITION_YELLOW, CONDITION_GREEN} and not post_repair_ai_groups:
+        condition = verified_cond
+    elif max_sev_score >= 3.0 or rhi_score < 50.0:
+        condition = CONDITION_RED
+    elif max_sev_score >= 1.8 or rhi_score < 78.0:
+        condition = CONDITION_YELLOW
+    else:
+        condition = CONDITION_GREEN
+
+    assessment_status = ASSESSMENT_VERIFIED if has_engineer_verification else ASSESSMENT_AI_ESTIMATED
+
+    # Separate Priority Score (urgency: higher = repair first) combining condition, RHI deficit, road class, backlog
+    condition_base = {CONDITION_RED: 48.0, CONDITION_YELLOW: 24.0, CONDITION_GREEN: 5.0}[condition]
+    rhi_deficit_component = ((100.0 - rhi_score) / 100.0) * 20.0
+    importance_component = importance_val * 22.0
+    backlog_component = min(10.0, (valid_groups * 3.0) + (4.0 if has_overdue_maintenance else 0.0))
+    priority_score = round(
+        max(0.0, min(100.0, condition_base + rhi_deficit_component + importance_component + backlog_component)),
+        2,
+    )
+
+    if priority_score >= 75.0:
+        priority = PRIORITY_CRITICAL
+    elif priority_score >= 55.0:
+        priority = PRIORITY_HIGH
+    elif priority_score >= 30.0:
+        priority = PRIORITY_MEDIUM
+    else:
+        priority = PRIORITY_LOW
+
+    return {
+        "algorithm_version": ASSESSMENT_ALGORITHM_VERSION,
+        "rhi_score": rhi_score,
+        "rhi_grade": _rhi_grade(rhi_score),
+        "condition": condition,
+        "assessment_status": assessment_status,
+        "priority_score": priority_score,
+        "maintenance_priority": priority,
+        "evidence_classification": evidence_cls,
+        "verified_by_engineer": has_engineer_verification,
+        "ai_detection_count": len(ai_only_detections),
+        "citizen_report_count": len(reports),
+        "citizen_tag_count": len(citizen_tags),
+        "unique_damage_groups": valid_groups,
+        "maintenance_actions_count": len(maintenance_actions),
+        "weights": dict(RHI_WEIGHTS),
+        "factors": [
+            {
+                "key": "defect_severity",
+                "label": "Verified & AI Defect Severity",
+                "raw_value": round(combined_damage_ratio, 3),
+                "weight": RHI_WEIGHTS["defect_severity"],
+                "impact": round(-defect_penalty, 2),
+                "data_status": "verified" if has_engineer_verification else "ai_inferred",
+            },
+            {
+                "key": "evidence_density",
+                "label": "Unique Damage Cluster Density",
+                "raw_value": valid_groups,
+                "weight": RHI_WEIGHTS["evidence_density"],
+                "impact": round(-density_penalty, 2),
+                "data_status": "measured",
+            },
+            {
+                "key": "surface_vulnerability",
+                "label": "Surface Material Vulnerability",
+                "raw_value": segment.surface or "unknown (neutral assumption)",
+                "weight": RHI_WEIGHTS["surface_vulnerability"],
+                "impact": round(-surface_penalty, 2),
+                "data_status": surface_status,
+            },
+            {
+                "key": "road_importance",
+                "label": "Road Classification Weight (Priority)",
+                "raw_value": f"{segment.highway} ({importance_val:.2f})",
+                "weight": RHI_WEIGHTS["road_importance"],
+                "impact": round(importance_component, 2),
+                "data_status": "measured",
+            },
+            {
+                "key": "maintenance_mitigation",
+                "label": "Maintenance Backlog / Recovery",
+                "raw_value": (
+                    "completed_repair"
+                    if maintenance_delta < 0
+                    else ("overdue_work" if has_overdue_maintenance else ("open_work" if open_actions else "none"))
+                ),
+                "weight": RHI_WEIGHTS["maintenance_mitigation"],
+                "impact": round(-maintenance_delta, 2),
+                "data_status": "measured" if maintenance_actions else "none_recorded",
+            },
+        ],
+    }
+
+
 def recalculate_segment_assessment(session: Session, segment: RoadSegment) -> RoadAssessment:
     """
-    Aggregate unique issue evidence & verified AI detection results to update a segment's
-    physical condition (`green|yellow|red|grey`) and separate maintenance priority.
+    Aggregate verified inspections, maintenance history, deduplicated AI detection evidence,
+    and road metadata into segment physical condition, Road Health Index (RHI v2), and maintenance priority.
     """
     reports = (
         session.execute(
@@ -251,103 +610,18 @@ def recalculate_segment_assessment(session: Session, segment: RoadSegment) -> Ro
     )
     segment.report_count = len(reports)
 
-    if not reports:
-        segment.condition = CONDITION_GREY
-        segment.assessment_status = ASSESSMENT_UNVERIFIED
-        segment.maintenance_priority = PRIORITY_UNASSESSED
-        segment.maintenance_priority_score = None
-        assessment = RoadAssessment(
-            segment_id=segment.segment_id,
-            condition=CONDITION_GREY,
-            assessment_status=ASSESSMENT_UNVERIFIED,
-            evidence_count=0,
-            unique_damage_count=0,
-            priority_score=None,
-            maintenance_priority=PRIORITY_UNASSESSED,
-            algorithm_version=ASSESSMENT_ALGORITHM_VERSION,
-        )
-        session.add(assessment)
-        return assessment
-
-    report_ids = [r.report_id for r in reports]
-    detections = (
-        session.execute(
-            select(AiDetectionResult).where(AiDetectionResult.report_id.in_(report_ids))
-        )
-        .scalars()
-        .all()
-    )
-    if not detections:
-        segment.condition = CONDITION_GREY
-        segment.assessment_status = ASSESSMENT_INSUFFICIENT
-        segment.maintenance_priority = PRIORITY_UNASSESSED
-        segment.maintenance_priority_score = None
-        assessment = RoadAssessment(
-            segment_id=segment.segment_id,
-            condition=CONDITION_GREY,
-            assessment_status=ASSESSMENT_INSUFFICIENT,
-            evidence_count=len(reports),
-            unique_damage_count=0,
-            priority_score=None,
-            maintenance_priority=PRIORITY_UNASSESSED,
-            algorithm_version=ASSESSMENT_ALGORITHM_VERSION,
-        )
-        session.add(assessment)
-        return assessment
-
-    # Deduplicate detections by issue group so corroborating reports do not inflate counts
-    report_to_group = {r.report_id: (r.duplicate_group_id or r.report_id) for r in reports}
-    unique_groups: Dict[str, List[AiDetectionResult]] = {}
-    for det in detections:
-        grp = report_to_group.get(det.report_id, det.report_id)
-        unique_groups.setdefault(grp, []).append(det)
-
-    max_sev_score = 0.0
-    total_weighted = 0.0
-    valid_groups = 0
-    for grp_dets in unique_groups.values():
-        best_det = max(
-            grp_dets,
-            key=lambda d: SEVERITY_SCORES.get(d.severity.lower(), 1.0) * float(d.confidence),
-        )
-        if float(best_det.confidence) < 0.35:
-            continue
-        valid_groups += 1
-        sev_val = SEVERITY_SCORES.get(best_det.severity.lower(), 1.0)
-        max_sev_score = max(max_sev_score, sev_val)
-        total_weighted += sev_val * float(best_det.confidence)
-
-    if valid_groups == 0:
-        condition = CONDITION_GREY
-        status = ASSESSMENT_INSUFFICIENT
-        priority = PRIORITY_UNASSESSED
-        priority_score = None
-    else:
-        avg_weighted = total_weighted / valid_groups
-        if max_sev_score >= 3.0 or avg_weighted >= 2.2:
-            condition = CONDITION_RED
-        elif max_sev_score >= 1.8 or avg_weighted >= 1.2:
-            condition = CONDITION_YELLOW
-        else:
-            condition = CONDITION_GREEN
-        status = ASSESSMENT_VERIFIED
-
-        importance = ROAD_IMPORTANCE_WEIGHTS.get(segment.highway, 0.35)
-        cond_weight = {CONDITION_RED: 1.0, CONDITION_YELLOW: 0.6, CONDITION_GREEN: 0.15}[condition]
-        priority_score = round((cond_weight * 60.0) + (importance * 25.0) + min(valid_groups * 5.0, 15.0), 2)
-        if priority_score >= 75.0:
-            priority = PRIORITY_CRITICAL
-        elif priority_score >= 55.0:
-            priority = PRIORITY_HIGH
-        elif priority_score >= 30.0:
-            priority = PRIORITY_MEDIUM
-        else:
-            priority = PRIORITY_LOW
+    breakdown = compute_segment_rhi_breakdown(session, segment, reports=reports)
+    condition = str(breakdown["condition"])
+    status = str(breakdown["assessment_status"])
+    priority = str(breakdown["maintenance_priority"])
+    priority_score = breakdown["priority_score"]
+    valid_groups = int(breakdown["unique_damage_groups"])
 
     now = _utc_now()
     segment.condition = condition
     segment.assessment_status = status
-    segment.last_assessed_at = now
+    if status in {ASSESSMENT_VERIFIED, ASSESSMENT_AI_ESTIMATED}:
+        segment.last_assessed_at = now
     segment.maintenance_priority = priority
     segment.maintenance_priority_score = priority_score
 

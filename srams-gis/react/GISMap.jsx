@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import {
   CircleMarker,
+  GeoJSON,
   MapContainer,
   ScaleControl,
   ZoomControl,
@@ -14,7 +15,7 @@ import VectorRoadLayer from './VectorRoadLayer.jsx';
 import RoadSegmentLayer from './RoadSegmentLayer.jsx';
 import { INDIA_CENTER, INDIA_INITIAL_ZOOM } from '../core/constants.ts';
 
-function MapViewportController({ flyToTarget, onViewportChange, onMapClick = null }) {
+function MapViewportController({ flyToTarget, onViewportChange, onMapClick = null, animateMapChanges = true }) {
   const map = useMap();
   const onViewportChangeRef = useRef(onViewportChange);
   const onMapClickRef = useRef(onMapClick);
@@ -79,11 +80,15 @@ function MapViewportController({ flyToTarget, onViewportChange, onMapClick = nul
   useEffect(() => {
     if (!flyToTarget) return;
     if (flyToTarget.bounds) {
-      map.fitBounds(flyToTarget.bounds, { padding: [24, 24], maxZoom: flyToTarget.maxZoom || 16 });
+      map.fitBounds(flyToTarget.bounds, {
+        padding: [24, 24],
+        maxZoom: flyToTarget.maxZoom || 16,
+        animate: animateMapChanges,
+      });
     } else if (flyToTarget.center) {
-      map.setView(flyToTarget.center, flyToTarget.zoom || INDIA_INITIAL_ZOOM);
+      map.setView(flyToTarget.center, flyToTarget.zoom || INDIA_INITIAL_ZOOM, { animate: animateMapChanges });
     }
-  }, [map, flyToTarget]);
+  }, [map, flyToTarget, animateMapChanges]);
 
   return null;
 }
@@ -119,6 +124,10 @@ export default function GISMap({
   onTileLoad,
   onTileError,
   onVectorTileError,
+  externalRoadFeatures = [],
+  onSelectExternalRoad,
+  interactiveRoads = true,
+  animateMapChanges = true,
 }) {
   const effectiveMaxZoom = tileState?.activeConfig?.maxZoom || tileConfig?.maxZoom || 20;
   return (
@@ -129,6 +138,9 @@ export default function GISMap({
         minZoom={minZoom}
         maxZoom={effectiveMaxZoom}
         maxBounds={maxBounds}
+        zoomAnimation={animateMapChanges}
+        fadeAnimation={animateMapChanges}
+        markerZoomAnimation={animateMapChanges}
         zoomControl={false}
         className="gis-leaflet-container"
       >
@@ -148,6 +160,7 @@ export default function GISMap({
           priorityFilter={priorityFilter}
           cacheBuster={tileCacheBuster}
           showBoundaries={showBoundaries}
+          interactive={interactiveRoads}
           onSelectSegment={onSelectSegment}
           onSelectMapRegion={onSelectMapRegion}
           onTileError={onVectorTileError || onTileError}
@@ -159,6 +172,14 @@ export default function GISMap({
           reports={reports}
           showReports={showReports}
         />
+        {externalRoadFeatures?.length > 0 && (
+          <GeoJSON
+            key={`external-osm-${externalRoadFeatures.length}-${externalRoadFeatures[0]?.id || ''}`}
+            data={{ type: 'FeatureCollection', features: externalRoadFeatures }}
+            style={() => ({ color: '#f97316', weight: 5, opacity: 0.9, dashArray: '7 5' })}
+            eventHandlers={{ click: (event) => onSelectExternalRoad?.(event.layer?.feature) }}
+          />
+        )}
         {pickedLocation &&
           Number.isFinite(pickedLocation.lat) &&
           Number.isFinite(pickedLocation.lon) && (
@@ -172,6 +193,7 @@ export default function GISMap({
           flyToTarget={flyToTarget}
           onViewportChange={onViewportChange}
           onMapClick={onMapClick}
+          animateMapChanges={animateMapChanges}
         />
       </MapContainer>
     </div>

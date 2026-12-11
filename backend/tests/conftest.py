@@ -2,14 +2,18 @@
 Shared fixtures.
 
 By default tests run on a throw-away SQLite file. Set TEST_DATABASE_URL to a MySQL URL
-(e.g. mysql+pymysql://user:pass@127.0.0.1/srams_test_db) to run the same suite against MySQL.
+(configure TEST_DATABASE_URL with a disposable MySQL test schema to run the same suite against MySQL.
 The test database is wiped between tests, so NEVER point it at srams_db.
 """
 
 import os
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+
+if sys.platform == "win32":
+    os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT_RUNTIME", "1")
 
 import pytest
 from sqlalchemy import text
@@ -37,6 +41,18 @@ BODIES = {
     ("490", "MUNICIPAL_CORPORATION"): [
         {"code": "251530", "name": "Pune Municipal Corporation"},
         {"code": "251528", "name": "Pimpri Chinchwad Municipal Corporation"},
+        *[
+            {"code": str(251531 + i), "name": f"Pune Region Municipal Body {i}"}
+            for i in range(12)
+        ],
+    ],
+    ("490", "MUNICIPAL_COUNCIL"): [
+        {"code": "251530", "name": "Pune Municipal Council"},
+        {"code": "251601", "name": "Lonavala Municipal Council"},
+    ],
+    ("490", "NAGAR_PANCHAYAT"): [
+        {"code": "251530", "name": "Pune Nagar Panchayat"},
+        {"code": "251701", "name": "Dehu Nagar Panchayat"},
     ],
     ("459", "MUNICIPAL_CORPORATION"): [{"code": "300459", "name": "Surat Municipal Corporation"}],
     ("446", "MUNICIPAL_CORPORATION"): [
@@ -58,6 +74,14 @@ class FakeDirectory:
 
     def get_districts(self, state_id):
         return self._wrap(DISTRICTS.get(str(state_id), []))
+
+    def get_subdistricts(self, district_id=None, state_id=None):
+        if district_id:
+            return {
+                "items": [{"code": "4821", "name": "Haveli", "district_code": str(district_id)}],
+                "meta": {"source": self.source, "cached": False},
+            }
+        return self._wrap([])
 
     def get_body_types(self):
         return self._wrap([])
@@ -111,6 +135,8 @@ def database():
             "admin_sessions",
             "engineers",
             "engineer_sequence_counters",
+            "revoked_auth_tokens",
+            "civil_engineers",
             "administrators",
             "departments",
             "department_id_counters",

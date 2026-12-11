@@ -68,6 +68,21 @@ export function resolvePriorityClassification(value) {
   return PRIORITY_LOOKUP.get(normalized) || null;
 }
 
+const DASHBOARD_PRIORITY_MAP = Object.freeze({
+  critical: 'immediate',
+  immediate: 'immediate',
+  high: 'high',
+  medium: 'moderate',
+  moderate: 'moderate',
+  low: 'low'
+});
+
+export function normalizeDashboardPriority(value) {
+  const normalized = String(value ?? '').trim().toLowerCase();
+  if (!normalized || normalized === 'unassessed') return 'Unassessed';
+  return DASHBOARD_PRIORITY_MAP[normalized] || normalized;
+}
+
 export function getPriorityCssVariables(classification) {
   if (!classification) {
     return undefined;

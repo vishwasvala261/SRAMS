@@ -1,11 +1,13 @@
 """National GIS REST & Mapbox Vector Tile (`/api/v1/`) routes."""
 
 from datetime import datetime, timezone
+import json
 import math
 import os
 import re
 from typing import Dict, List, Optional, Tuple
 import unicodedata
+from urllib.parse import quote
 
 from flask import Blueprint, Response, current_app, jsonify, request, send_file
 from shapely import wkt as shapely_wkt
@@ -13,8 +15,10 @@ from shapely.geometry import box, mapping
 from sqlalchemy import and_, case, func, inspect as sa_inspect, or_, select
 from sqlalchemy.orm import defer
 
+from ..gis.ai_damage_service import detect_road_damage
 from ..gis.assessment_service import (
     compute_perceptual_digest,
+    compute_segment_rhi_breakdown,
     detect_duplicate_report,
     match_report_to_segment,
     process_image_privacy,
@@ -47,6 +51,9 @@ from ..gis.national_overview import (
 )
 from ..gis.search_normalizer import normalize_text, parse_query_intent
 from ..gis.search_service import invalidate_search_cache, search_roads
+from ..gis.place_search_service import PlaceSearchError, search_authorized_places
+from ..gis.osm_road_discovery import OSMDiscoveryError, discover_roads
+from ..gis.inspection_location import validate_inspection_location
 from ..models import Department, Engineer
 from ..models.auth_roles import CivilEngineer, RoadMaintenanceAction
 from ..services.auth_service import AuthError, extract_bearer_token, resolve_department_gis_scope
@@ -67,6 +74,8 @@ from ..models.gis import (
     RoadSegment,
     RoadSegmentSource,
     RoadWayMetadata,
+    road_segment_load_options,
+    safe_segment_road_id,
 )
 from ..models.gis_types import bbox_filter_clause
 
@@ -94,6 +103,24 @@ def _db_session_or_error():
     if not db.is_configured:
         return None
     return db
+
+
+def _serialize_ai_detection(det: AiDetectionResult) -> Dict[str, object]:
+    bbox_parsed = None
+    if det.bounding_box:
+        try:
+            bbox_parsed = json.loads(det.bounding_box)
+        except Exception:
+            bbox_parsed = det.bounding_box
+    return {
+        "detection_id": det.detection_id,
+        "damage_type": det.damage_type,
+        "severity": det.severity,
+        "confidence": round(float(det.confidence or 0.0), 4),
+        "bounding_box": bbox_parsed,
+        "model_version": det.model_version,
+        "created_at": det.created_at.isoformat() if det.created_at else None,
+    }
 
 
 def _parse_bbox(raw_bbox: str) -> Tuple[float, float, float, float]:
@@ -150,7 +177,7 @@ def _segment_geojson_feature(seg: RoadSegment) -> Dict[str, object]:
         "properties": {
             "entity_type": "road_segment",
             "segment_id": seg.segment_id,
-            "road_id": seg.road_id,
+            "road_id": safe_segment_road_id(seg),
             "segment_key": seg.segment_key,
             "road_name": seg.road_name,
             "road_ref": seg.road_ref,
@@ -178,6 +205,136 @@ def _segment_geojson_feature(seg: RoadSegment) -> Dict[str, object]:
 
 
 # ------------------------------------------------------------------ Regions
+@bp.get("/inspection-locations/search")
+def search_inspection_locations():
+    """Search actual geographic records, restricted to the authenticated administrator's scope."""
+    db = _db_session_or_error()
+    if db is None:
+        return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
+    try:
+        principal = _resolve_staff_principal_from_request(required_roles=("administration",), optional=False)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+    query = request.args.get("q", "").strip()
+    if len(query) < 2 or len(query) > 120:
+        return _err(400, "INVALID_QUERY", "Enter a search term between 2 and 120 characters.")
+    department_id = str(principal.get("department_id") or "").strip()
+    with db.session() as session:
+        department = session.execute(
+            select(Department).where(Department.department_id == department_id)
+        ).scalar_one_or_none()
+        if department is None:
+            return _err(403, "JURISDICTION_UNAVAILABLE", "Administrator jurisdiction could not be verified.")
+        try:
+            gis_config = current_app.extensions["srams"]["config"]
+            data = search_authorized_places(
+                session,
+                department,
+                query,
+                provider_url=("" if request.args.get("internal_only") == "1" else getattr(gis_config, "gis_place_search_url", "")),
+                provider_contact=getattr(gis_config, "gis_place_search_contact", ""),
+                provider_timeout=float(getattr(gis_config, "gis_place_search_timeout_seconds", 5.0)),
+            )
+        except PlaceSearchError as exc:
+            return _err(403, "JURISDICTION_UNAVAILABLE", str(exc))
+    return _ok(data)
+
+
+@bp.get("/osm/roads/search")
+def discover_osm_roads():
+    """Return temporary, bounded OSM road features for the authenticated admin map."""
+    try:
+        _resolve_staff_principal_from_request(required_roles=("administration",), optional=False)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    query = request.args.get("q", "").strip()
+    raw_bbox = request.args.get("bbox", "").strip()
+    if not query and not raw_bbox:
+        return _err(400, "INVALID_QUERY", "Provide a road/place query or a small map viewport.")
+    bounds = None
+    if raw_bbox:
+        try:
+            bounds = _parse_bbox(raw_bbox)
+        except ValueError as exc:
+            return _err(400, "INVALID_BBOX", str(exc))
+    config = current_app.extensions["srams"]["config"]
+    hosted_key = getattr(config, "gis_osm_hosted_api_key", "").strip()
+    hosted_base = getattr(config, "gis_osm_hosted_base_url", "https://api.overpass.ch/v1").rstrip("/")
+    # The managed Overpass interpreter uses a key-in-path URL. Keep the credential
+    # server-side; discovery errors intentionally do not echo the provider URL.
+    if hosted_key:
+        encoded_key = quote(hosted_key, safe="")
+        overpass_url = f"{hosted_base}/{encoded_key}/interpreter"
+        geocoder_url = f"{hosted_base}/{encoded_key}/nominatim/search"
+    elif getattr(config, "gis_osm_public_fallback_enabled", False):
+        overpass_url = getattr(config, "gis_osm_overpass_url", "")
+        geocoder_url = getattr(config, "gis_osm_geocoder_url", "")
+    else:
+        return _err(
+            503,
+            "OSM_PROVIDER_NOT_CONFIGURED",
+            "Configure the hosted OSM provider key or explicitly enable the public fallback.",
+        )
+    try:
+        data = discover_roads(
+            query=query,
+            bbox=bounds,
+            geocoder_url=geocoder_url,
+            overpass_url=overpass_url,
+            user_agent=getattr(config, "gis_osm_discovery_user_agent", "SRAMS-Road-Discovery/1.0"),
+            timeout=float(getattr(config, "gis_osm_discovery_timeout_seconds", 12.0)),
+        )
+    except OSMDiscoveryError as exc:
+        return _err(502, "OSM_PROVIDER_UNAVAILABLE", str(exc))
+    return _ok(data)
+
+
+@bp.post("/inspection-locations/validate")
+def validate_inspection_location_point():
+    """Read-only validation of the exact currently selected point; road matching is separate."""
+    db = _db_session_or_error()
+    if db is None:
+        return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
+    try:
+        principal = _resolve_staff_principal_from_request(required_roles=("administration",), optional=False)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _err(400, "INVALID_LOCATION", "Provide a location object.")
+    department_id = str(principal.get("department_id") or "").strip()
+    with db.session() as session:
+        department = session.execute(
+            select(Department).where(Department.department_id == department_id)
+        ).scalar_one_or_none()
+        if department is None:
+            return _err(403, "JURISDICTION_UNAVAILABLE", "Administrator jurisdiction could not be verified.")
+        manual_pin = {
+            "latitude": payload.get("latitude"),
+            "longitude": payload.get("longitude"),
+            "road_id": None,
+            "road_segment_id": None,
+            "location_match_status": "unmatched",
+            "location_source": "manual_pin",
+            "manual_pin_confirmed": True,
+            "admin_region_id": payload.get("admin_region_id"),
+        }
+        try:
+            validated = validate_inspection_location(session, department, manual_pin)
+        except ValueError as exc:
+            return _err(400, "LOCATION_NOT_AUTHORIZED", str(exc))
+    return _ok({
+        "valid": True,
+        "validation_scope": "verified_administrative_region",
+        "admin_region_id": validated.get("admin_region_id"),
+        "admin_region_name": validated.get("admin_region_name"),
+        "latitude": validated["latitude"],
+        "longitude": validated["longitude"],
+        "location_match_status": "unmatched",
+    })
+
+
 @bp.get("/regions")
 def list_regions():
     db = _db_session_or_error()
@@ -319,7 +476,10 @@ def list_road_segments_bbox():
     region_id = request.args.get("region_id", "").strip()
     network_layer = request.args.get("network_layer", "motorable").strip().lower()
 
-    principal = _resolve_staff_principal_from_request(optional=True)
+    try:
+        principal = _resolve_staff_principal_from_request(optional=True)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
     authorized_region_ids: Optional[List[str]] = None
     if principal is not None:
         authorized_region_ids = _extract_authorized_region_ids(principal)
@@ -330,9 +490,13 @@ def list_road_segments_bbox():
 
     with db.session() as session:
         dialect_name = session.get_bind().dialect.name
-        stmt = select(RoadSegment).where(
-            RoadSegment.active.is_(True),
-            RoadSegment.network_layer == network_layer,
+        stmt = (
+            select(RoadSegment)
+            .options(*road_segment_load_options(session))
+            .where(
+                RoadSegment.active.is_(True),
+                RoadSegment.network_layer == network_layer,
+            )
         )
         if authorized_region_ids is not None:
             stmt = stmt.where(
@@ -417,9 +581,13 @@ def batch_road_segments():
             return _ok({"type": "FeatureCollection", "features": [], "meta": {"count": 0, "limit": limit}})
 
     with db.session() as session:
-        stmt = select(RoadSegment).where(
-            RoadSegment.active.is_(True),
-            RoadSegment.segment_id.in_(clean_ids),
+        stmt = (
+            select(RoadSegment)
+            .options(*road_segment_load_options(session))
+            .where(
+                RoadSegment.active.is_(True),
+                RoadSegment.segment_id.in_(clean_ids),
+            )
         )
         if allowed_region_ids is not None:
             stmt = stmt.where(_segment_in_authorized_or_inherited_region(allowed_region_ids))
@@ -533,6 +701,71 @@ def search_road_segments():
             )
             result["search_mode"] = "civilian_location_aware"
     return _ok(result)
+
+
+@bp.get("/road-segments/nearest")
+def nearest_road_segment():
+    """Return a scoped nearest road candidate for a staff-selected map pin."""
+    db = _db_session_or_error()
+    if db is None:
+        return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
+    try:
+        principal = _resolve_staff_principal_from_request(optional=False)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    try:
+        lat = float(request.args.get("lat", ""))
+        lon = float(request.args.get("lon", ""))
+        gis_config = current_app.extensions["srams"]["config"]
+        configured_distance = float(getattr(gis_config, "gis_gps_match_max_distance_m", 35.0))
+        max_distance = float(request.args.get("max_distance_m", str(configured_distance)))
+        if not (math.isfinite(lat) and math.isfinite(lon) and math.isfinite(max_distance)):
+            raise ValueError
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180 and 0 < max_distance <= 100):
+            raise ValueError
+    except (TypeError, ValueError):
+        return _err(400, "INVALID_COORDINATES", "Provide valid WGS84 lat/lon and max_distance_m (0–100).")
+
+    with db.session() as session:
+        allowed_ids = _extract_authorized_region_ids(principal)
+        if not allowed_ids:
+            return _ok({"matched": False, "status": "unmatched_out_of_scope", "segment": None})
+        if not sa_inspect(session.get_bind()).has_table("road_segments"):
+            return _ok({
+                "matched": False,
+                "status": "unmatched_no_road_data",
+                "reason": "No SRAMS road-segment dataset is available for matching.",
+                "distance_m": None,
+                "segment": None,
+            })
+        match = match_report_to_segment(
+            session,
+            session.get_bind().dialect.name,
+            latitude=lat,
+            longitude=lon,
+            search_radius_m=max_distance,
+            max_match_distance_m=max_distance,
+        )
+        segment_id = match.get("segment_id")
+        if not segment_id:
+            return _ok({"matched": False, "status": match.get("status"), "distance_m": match.get("distance_m"), "segment": None})
+        seg = session.get(RoadSegment, str(segment_id), options=road_segment_load_options(session))
+        if seg is None or not _segment_accessible_for_staff(session, seg, allowed_ids):
+            return _ok({"matched": False, "status": "unmatched_out_of_scope", "distance_m": None, "segment": None})
+        region_id = seg.municipality_region_id or seg.subdistrict_region_id or seg.district_region_id or seg.state_region_id
+        region = session.get(AdminRegion, region_id) if region_id else None
+        meta = session.get(RoadWayMetadata, int(seg.primary_osm_way_id)) if seg.primary_osm_way_id else None
+        return _ok({
+            "matched": True,
+            "status": "matched",
+            "distance_m": match.get("distance_m"),
+            "segment": _segment_geojson_feature(seg),
+            "road_name": (meta.name if meta and meta.name else None) or seg.road_name or seg.road_ref,
+            "road_id": safe_segment_road_id(seg),
+            "region_name": region.name if region else None,
+            "region_id": region.region_id if region else None,
+        })
 
 
 def _extract_authorized_region_ids(principal: Dict[str, object]) -> List[str]:
@@ -1087,8 +1320,9 @@ def _segment_accessible_for_staff(session, seg: RoadSegment, allowed_region_ids:
             seg.municipality_region_id,
         )
     )
-    if not has_any_region and seg.road_id and sa_inspect(session.get_bind()).has_table("road_corridors"):
-        parent_corridor = session.get(RoadCorridor, seg.road_id)
+    seg_road_id = safe_segment_road_id(seg)
+    if not has_any_region and seg_road_id and sa_inspect(session.get_bind()).has_table("road_corridors"):
+        parent_corridor = session.get(RoadCorridor, seg_road_id)
         if parent_corridor is not None:
             return _corridor_in_authorized_regions(parent_corridor, allowed_region_ids)
     return False
@@ -1106,7 +1340,7 @@ def get_road_segment_detail(segment_id: str):
         return _err(exc.status, exc.code, exc.message)
 
     with db.session() as session:
-        seg = session.get(RoadSegment, segment_id)
+        seg = session.get(RoadSegment, segment_id, options=road_segment_load_options(session))
         if seg is None:
             return _err(404, "SEGMENT_NOT_FOUND", "Road segment not found.")
         if principal is not None:
@@ -1190,9 +1424,10 @@ def get_road_segment_detail(segment_id: str):
             or bool(assessments)
         )
 
+        seg_road_id = safe_segment_road_id(seg)
         parent_road_payload = None
-        if seg.road_id and sa_inspect(session.get_bind()).has_table("road_corridors"):
-            parent_corridor = session.get(RoadCorridor, seg.road_id)
+        if seg_road_id and sa_inspect(session.get_bind()).has_table("road_corridors"):
+            parent_corridor = session.get(RoadCorridor, seg_road_id)
             if parent_corridor is not None:
                 parent_summary = _build_corridor_summary_map(
                     session, [parent_corridor.road_id]
@@ -1201,10 +1436,17 @@ def get_road_segment_detail(segment_id: str):
                     parent_corridor, summary=parent_summary, include_geometry=False
                 )
 
+        rhi_payload = compute_segment_rhi_breakdown(
+            session, seg, maintenance_actions=maint_actions
+        )
+
         feature = _segment_geojson_feature(seg)
         feature["properties"].update(
             {
-                "road_id": seg.road_id,
+                "road_id": seg_road_id,
+                "rhi_score": rhi_payload["rhi_score"],
+                "rhi_grade": rhi_payload["rhi_grade"],
+                "evidence_classification": rhi_payload["evidence_classification"],
                 "road_code": parent_road_payload["road_code"] if parent_road_payload else None,
                 "parent_road_name": parent_road_payload["road_name"] if parent_road_payload else None,
                 "country_name": regions_map.get(seg.country_region_id or ""),
@@ -1240,6 +1482,7 @@ def get_road_segment_detail(segment_id: str):
                 "jurisdiction_status": jurisdiction_status,
                 "srams_intelligence_available": jurisdiction_active,
                 "assessment_available": assessment_available,
+                "rhi": rhi_payload,
                 "assessments": [
                     {
                         "assessment_id": a.assessment_id,
@@ -1307,7 +1550,7 @@ def list_segment_reports(segment_id: str):
         return _err(exc.status, exc.code, exc.message)
 
     with db.session() as session:
-        seg = session.get(RoadSegment, segment_id)
+        seg = session.get(RoadSegment, segment_id, options=road_segment_load_options(session))
         if seg is None:
             return _err(404, "SEGMENT_NOT_FOUND", "Road segment not found.")
         if principal is not None:
@@ -1332,18 +1575,21 @@ def list_segment_reports(segment_id: str):
         rep_ids = [r.report_id for r in rows]
         priv_by_rep: Dict[str, ImagePrivacyRecord] = {}
         issue_by_rep: Dict[str, str] = {}
+        ai_by_rep: Dict[str, List[Dict[str, object]]] = {}
         if rep_ids:
             for pr in session.execute(
                 select(ImagePrivacyRecord).where(ImagePrivacyRecord.report_id.in_(rep_ids))
             ).scalars():
                 priv_by_rep[pr.report_id] = pr
             for det in session.execute(
-                select(AiDetectionResult).where(
-                    AiDetectionResult.report_id.in_(rep_ids),
-                    AiDetectionResult.model_version == "citizen_issue_tag",
-                )
+                select(AiDetectionResult)
+                .where(AiDetectionResult.report_id.in_(rep_ids))
+                .order_by(AiDetectionResult.confidence.desc())
             ).scalars():
-                issue_by_rep[det.report_id] = det.damage_type
+                if det.model_version == "citizen_issue_tag":
+                    issue_by_rep[det.report_id] = det.damage_type
+                else:
+                    ai_by_rep.setdefault(det.report_id, []).append(_serialize_ai_detection(det))
         items = [
             {
                 "report_id": r.report_id,
@@ -1360,6 +1606,7 @@ def list_segment_reports(segment_id: str):
                 if r.report_id in priv_by_rep
                 else 0,
                 "issue_type": issue_by_rep.get(r.report_id),
+                "ai_detections": ai_by_rep.get(r.report_id, []),
                 "description": r.description,
                 "processed_image_storage_key": (
                     r.processed_image_storage_key if r.privacy_status == "redacted" else None
@@ -1452,7 +1699,10 @@ def gis_summary():
         except ValueError as exc:
             return _err(400, "INVALID_BBOX", str(exc))
 
-    principal = _resolve_staff_principal_from_request(optional=True)
+    try:
+        principal = _resolve_staff_principal_from_request(optional=True)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
     authorized_region_ids: Optional[List[str]] = None
     if principal is not None:
         authorized_region_ids = _extract_authorized_region_ids(principal)
@@ -1462,8 +1712,12 @@ def gis_summary():
             return _ok(
                 {
                     "total_segments": 0,
-                    "total_length_km": 0.0,
-                    "conditions": {"green": 0, "yellow": 0, "red": 0, "grey": 0},
+                    "total_road_length_km": 0.0,
+                    "assessed_segments": 0,
+                    "unverified_segments": 0,
+                    "green_segments": 0,
+                    "yellow_segments": 0,
+                    "red_segments": 0,
                     "high_priority_segments": 0,
                     "total_reports": 0,
                 }
@@ -1561,7 +1815,10 @@ def get_vector_tile(z: int, x: int, y: int):
     network_layer = request.args.get("network_layer", "motorable").strip().lower()
     cfg = current_app.extensions["srams"]["config"]
 
-    principal = _resolve_staff_principal_from_request(optional=True)
+    try:
+        principal = _resolve_staff_principal_from_request(optional=True)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
     allowed_region_ids: Optional[List[str]] = None
     if principal is not None:
         allowed_region_ids = _extract_authorized_region_ids(principal)
@@ -1720,24 +1977,72 @@ def create_citizen_report():
                     )
                 )
 
+            ai_records: List[AiDetectionResult] = []
+            ai_status = "skipped_no_image"
+            ai_backend: Optional[str] = None
+            ai_model_version = "none"
+            ai_inference_ms = 0.0
+
+            if image_bytes:
+                if priv_rec.status == "failed":
+                    ai_status = "skipped_privacy_failed"
+                else:
+                    ai_input = image_bytes
+                    if priv_rec.status == "redacted" and priv_rec.redacted_key:
+                        redacted_candidate = os.path.join(
+                            cfg.gis_privacy_storage_dir,
+                            str(priv_rec.redacted_key).replace("\\", "/").lstrip("/"),
+                        )
+                        if os.path.isfile(redacted_candidate):
+                            with open(redacted_candidate, "rb") as afh:
+                                ai_input = afh.read()
+                    ai_out = detect_road_damage(
+                        ai_input,
+                        model_path=cfg.ai_damage_model_path,
+                        enabled=cfg.ai_damage_enabled,
+                        conf_threshold=cfg.ai_damage_confidence_threshold,
+                        iou_threshold=cfg.ai_damage_iou_threshold,
+                    )
+                    ai_status = ai_out.status
+                    ai_backend = ai_out.backend
+                    ai_model_version = ai_out.model_version
+                    ai_inference_ms = round(float(ai_out.inference_ms), 2)
+                    if ai_out.status in {"completed", "no_damage_detected"}:
+                        report.processing_status = "ai_processed"
+                    for det in ai_out.detections:
+                        rec = AiDetectionResult(
+                            report_id=report.report_id,
+                            damage_type=det.damage_type[:64],
+                            severity=det.severity[:32],
+                            confidence=float(det.confidence),
+                            bounding_box=det.to_bbox_json(),
+                            model_version=ai_out.model_version[:32],
+                        )
+                        session.add(rec)
+                        ai_records.append(rec)
+
             if isinstance(detections_input, list):
                 for det in detections_input:
                     if not isinstance(det, dict):
                         continue
-                    session.add(
-                        AiDetectionResult(
-                            report_id=report.report_id,
-                            damage_type=str(det.get("damage_type", "unknown"))[:64],
-                            severity=str(det.get("severity", "moderate"))[:32],
-                            confidence=float(det.get("confidence", 0.5)),
-                            bounding_box=str(det.get("bounding_box", "")) or None,
-                            model_version=str(det.get("model_version", "v1"))[:32],
-                        )
+                    ext_rec = AiDetectionResult(
+                        report_id=report.report_id,
+                        damage_type=str(det.get("damage_type", "unknown"))[:64],
+                        severity=str(det.get("severity", "moderate"))[:32],
+                        confidence=float(det.get("confidence", 0.5)),
+                        bounding_box=str(det.get("bounding_box", "")) or None,
+                        model_version=str(det.get("model_version", "v1"))[:32],
                     )
-                session.flush()
+                    session.add(ext_rec)
+                    ai_records.append(ext_rec)
+            session.flush()
 
             if match["segment_id"]:
-                seg_stmt = select(RoadSegment).where(RoadSegment.segment_id == match["segment_id"])
+                seg_stmt = (
+                    select(RoadSegment)
+                    .options(*road_segment_load_options(session))
+                    .where(RoadSegment.segment_id == match["segment_id"])
+                )
                 if dialect_name == "mysql":
                     seg_stmt = seg_stmt.with_for_update()
                 seg = session.execute(seg_stmt).scalar_one_or_none()
@@ -1751,6 +2056,7 @@ def create_citizen_report():
                 "report_id": report.report_id,
                 "segment_id": report.segment_id,
                 "matching_status": report.matching_status,
+                "processing_status": report.processing_status,
                 "match_distance_m": report.match_distance_m,
                 "duplicate_group_id": report.duplicate_group_id,
                 "duplicate_of_report_id": report.duplicate_of_report_id,
@@ -1761,9 +2067,44 @@ def create_citizen_report():
                 "processed_image_storage_key": (
                     report.processed_image_storage_key if report.privacy_status == "redacted" else None
                 ),
+                "ai_status": ai_status,
+                "ai_backend": ai_backend,
+                "ai_model_version": ai_model_version,
+                "ai_inference_ms": ai_inference_ms,
+                "ai_detections": [_serialize_ai_detection(rec) for rec in ai_records],
             }
 
     return _ok(result, status=201)
+
+
+@bp.post("/ai/detect-damage")
+def run_standalone_damage_detection():
+    """Authorized staff endpoint to run standalone YOLOv8 road damage detection on a road photo."""
+    try:
+        _require_staff_principal(("administration", "civil_engineer"))
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    cfg = current_app.extensions["srams"]["config"]
+    file_obj = request.files.get("image")
+    if file_obj is None:
+        return _err(400, "IMAGE_REQUIRED", "Multipart image file field 'image' is required.")
+    image_bytes = file_obj.read()
+    if not image_bytes:
+        return _err(400, "EMPTY_IMAGE", "Uploaded image is empty.")
+    if len(image_bytes) > cfg.max_image_upload_bytes:
+        return _err(413, "IMAGE_TOO_LARGE", "Uploaded photograph exceeds maximum allowed size.")
+
+    ai_out = detect_road_damage(
+        image_bytes,
+        model_path=cfg.ai_damage_model_path,
+        enabled=cfg.ai_damage_enabled,
+        conf_threshold=cfg.ai_damage_confidence_threshold,
+        iou_threshold=cfg.ai_damage_iou_threshold,
+    )
+    if ai_out.status == "invalid_image":
+        return _err(400, "INVALID_IMAGE", "Uploaded file is not a valid image.")
+    return _ok(ai_out.to_api_dict())
 
 
 @bp.get("/reports/<report_id>")
@@ -1779,12 +2120,17 @@ def get_citizen_report(report_id: str):
         priv = session.execute(
             select(ImagePrivacyRecord).where(ImagePrivacyRecord.report_id == report_id)
         ).scalar_one_or_none()
-        issue_det = session.execute(
-            select(AiDetectionResult).where(
-                AiDetectionResult.report_id == report_id,
-                AiDetectionResult.model_version == "citizen_issue_tag",
+        all_dets = (
+            session.execute(
+                select(AiDetectionResult)
+                .where(AiDetectionResult.report_id == report_id)
+                .order_by(AiDetectionResult.confidence.desc())
             )
-        ).scalar_one_or_none()
+            .scalars()
+            .all()
+        )
+        issue_det = next((d for d in all_dets if d.model_version == "citizen_issue_tag"), None)
+        ai_dets = [_serialize_ai_detection(d) for d in all_dets if d.model_version != "citizen_issue_tag"]
         return _ok(
             {
                 "report_id": rep.report_id,
@@ -1794,10 +2140,12 @@ def get_citizen_report(report_id: str):
                 "location_accuracy_m": rep.location_accuracy_m,
                 "camera_bearing_deg": rep.camera_bearing_deg,
                 "matching_status": rep.matching_status,
+                "processing_status": rep.processing_status,
                 "match_distance_m": rep.match_distance_m,
                 "duplicate_group_id": rep.duplicate_group_id,
                 "duplicate_of_report_id": rep.duplicate_of_report_id,
                 "issue_type": issue_det.damage_type if issue_det else None,
+                "ai_detections": ai_dets,
                 "description": rep.description,
                 "privacy_status": rep.privacy_status,
                 "faces_detected": int(priv.faces_detected) if priv else 0,
@@ -1925,7 +2273,7 @@ def _resolve_cookie_staff_principal(
                     "auth_transport": "cookie_session",
                     "department_id": eng["department_id"],
                     "department_name": eng["department_name"],
-                    "engineer_code": eng["engineer_id"],
+                    "engineer_code": eng.get("engineer_code") or eng["engineer_id"],
                     "engineer_id": eng["engineer_id"],
                     "full_name": eng["full_name"],
                     **scope_payload,
@@ -1944,7 +2292,8 @@ def _resolve_staff_principal_from_request(
     if token == "__malformed__":
         raise AuthError(401, "INVALID_TOKEN", "Malformed Authorization Bearer header.")
     if token is not None:
-        auth_service = current_app.extensions["srams"]["auth"]
+        srams_ext = current_app.extensions["srams"]
+        auth_service = srams_ext.get("auth") or srams_ext["auth_service"]
         return auth_service.verify_request_token(token, required_role_types=required_roles)
 
     cookie_principal = _resolve_cookie_staff_principal(required_roles)
@@ -1992,26 +2341,16 @@ def _resolve_department_gis_context(session, principal: Dict[str, object]) -> Di
         }
 
     primary = regions[0]
-    # PMC Southern Pune initial viewport (Bibwewadi, Katraj, Kondhwa, Dhankawadi)
-    if primary.region_type == "municipality" and primary.name_key == "pune":
-        viewport = {
-            "lat": 18.46,
-            "lon": 73.87,
-            "zoom": 12,
-            "label": "Southern Pune (PMC)",
-            "bbox": [primary.min_lon, primary.min_lat, primary.max_lon, primary.max_lat],
-        }
-    else:
-        center_lat = round((float(primary.min_lat) + float(primary.max_lat)) / 2.0, 5)
-        center_lon = round((float(primary.min_lon) + float(primary.max_lon)) / 2.0, 5)
-        zoom = 12 if primary.region_type == "municipality" else 10
-        viewport = {
-            "lat": center_lat,
-            "lon": center_lon,
-            "zoom": zoom,
-            "label": primary.name,
-            "bbox": [primary.min_lon, primary.min_lat, primary.max_lon, primary.max_lat],
-        }
+    center_lat = round((float(primary.min_lat) + float(primary.max_lat)) / 2.0, 5)
+    center_lon = round((float(primary.min_lon) + float(primary.max_lon)) / 2.0, 5)
+    zoom = 12 if primary.region_type == "municipality" else 10
+    viewport = {
+        "lat": center_lat,
+        "lon": center_lon,
+        "zoom": zoom,
+        "label": primary.name,
+        "bbox": [primary.min_lon, primary.min_lat, primary.max_lon, primary.max_lat],
+    }
 
     return {
         "gis_configured": True,
@@ -2182,7 +2521,11 @@ def submit_road_inspection(segment_id: str):
     with db.session() as session:
         with session.begin():
             dialect_name = session.get_bind().dialect.name
-            stmt = select(RoadSegment).where(RoadSegment.segment_id == segment_id)
+            stmt = (
+                select(RoadSegment)
+                .options(*road_segment_load_options(session))
+                .where(RoadSegment.segment_id == segment_id)
+            )
             if dialect_name == "mysql":
                 stmt = stmt.with_for_update()
             seg = session.execute(stmt).scalar_one_or_none()
@@ -2318,7 +2661,11 @@ def update_road_maintenance(segment_id: str):
     with db.session() as session:
         with session.begin():
             dialect_name = session.get_bind().dialect.name
-            stmt = select(RoadSegment).where(RoadSegment.segment_id == segment_id)
+            stmt = (
+                select(RoadSegment)
+                .options(*road_segment_load_options(session))
+                .where(RoadSegment.segment_id == segment_id)
+            )
             if dialect_name == "mysql":
                 stmt = stmt.with_for_update()
             seg = session.execute(stmt).scalar_one_or_none()

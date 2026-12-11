@@ -166,6 +166,37 @@ export async function createAdminAssignment(payload) {
   );
 }
 
+export async function validateAdminInspectionLocation(payload) {
+  const csrfToken = await ensureAdminCsrfToken();
+  let response;
+  try {
+    response = await apiFetch('/api/v1/inspection-locations/validate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {})
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch {
+    throw new AssignmentApiError('Unable to validate this map location right now.');
+  }
+  const body = await parseJsonResponse(response, 'Unable to validate this map location.');
+  return body.data;
+}
+
+export async function searchAdminInspectionLocations(query, { signal, internalOnly = false } = {}) {
+  const internalParam = internalOnly ? '&internal_only=1' : '';
+  const response = await fetch(`/api/v1/inspection-locations/search?q=${encodeURIComponent(query)}${internalParam}`, {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+    signal
+  });
+  const body = await parseJsonResponse(response, 'Unable to search geographic areas right now.');
+  return body.data;
+}
+
 export async function updateAdminAssignment(assignmentId, payload) {
   const csrfToken = await ensureAdminCsrfToken();
   let response;

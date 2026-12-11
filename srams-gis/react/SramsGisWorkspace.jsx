@@ -98,11 +98,13 @@ export default function SramsGisWorkspace({
   const [showReports, setShowReports] = useState(layers?.showReports ?? true);
 
   const [states, setStates] = useState([]);
-  const [districts, setDistricts] = useState([]);
-  const [subdivisions, setSubdivisions] = useState([]);
-  const [selectedStateId, setSelectedStateId] = useState('');
-  const [selectedDistrictId, setSelectedDistrictId] = useState('');
-  const [selectedSubdivisionId, setSelectedSubdivisionId] = useState('');
+  const [regionLevels, setRegionLevels] = useState([[]]);
+  const [selectedRegionPath, setSelectedRegionPath] = useState([]);
+  const [loadingRegionLevel, setLoadingRegionLevel] = useState(-1);
+  const regionLoadSequenceRef = useRef(0);
+  const selectedStateId = selectedRegionPath.find((region) => ['state', 'union_territory'].includes(region.region_type))?.region_id || '';
+  const selectedDistrictId = selectedRegionPath.find((region) => region.region_type === 'district')?.region_id || '';
+  const selectedSubdivisionId = [...selectedRegionPath].reverse().find((region) => !['state', 'union_territory', 'district'].includes(region.region_type))?.region_id || '';
   const [selectedRegionFeature, setSelectedRegionFeature] = useState(null);
 
   const [allActiveRegions, setAllActiveRegions] = useState([]);
@@ -148,7 +150,10 @@ export default function SramsGisWorkspace({
       gisClient.fetchNationalOverview().catch(() => null),
     ])
       .then(([regData, covData, overviewData]) => {
-        setStates(regData.items || []);
+        const rootRegions = regData.items || [];
+        setStates(rootRegions);
+        setSelectedRegionPath([]);
+        setRegionLevels([rootRegions]);
         const active = covData?.active_regions || [];
         setAllActiveRegions(active);
         setActiveViewportRegions(active);
@@ -291,56 +296,43 @@ export default function SramsGisWorkspace({
     setSegmentError('');
   };
 
-  const handleSelectState = async (stateId) => {
-    setSelectedStateId(stateId);
-    setSelectedDistrictId('');
-    setSelectedSubdivisionId('');
-    setDistricts([]);
-    setSubdivisions([]);
+  const handleSelectRegionLevel = async (levelIndex, regionId) => {
+    const requestSequence = ++regionLoadSequenceRef.current;
+    setLoadingRegionLevel(-1);
+    const nextPath = selectedRegionPath.slice(0, levelIndex);
+    const selected = regionId
+      ? (regionLevels[levelIndex] || []).find((region) => region.region_id === regionId)
+      : null;
+    if (selected) nextPath.push(selected);
+    setSelectedRegionPath(nextPath);
+    setRegionLevels(regionLevels.slice(0, levelIndex + 1));
     clearSegmentSelection();
 
-    if (!stateId) {
-      setSelectedRegionFeature(null);
-      setFlyToTarget({ center: initialCenter, zoom: initialZoom });
+    if (!selected) {
+      const parent = nextPath[nextPath.length - 1];
+      if (parent) focusRegion(parent.region_id, Math.min(8 + nextPath.length * 2, 15));
+      else {
+        setSelectedRegionFeature(null);
+        setFlyToTarget({ center: initialCenter, zoom: initialZoom });
+      }
       return;
     }
 
-    focusRegion(stateId, 8);
+    focusRegion(selected.region_id, Math.min(8 + (levelIndex + 1) * 2, 16));
+    setLoadingRegionLevel(levelIndex + 1);
     try {
-      const children = await gisClient.fetchRegionChildren(stateId);
-      setDistricts((children.items || []).filter((c) => c.region_type === 'district'));
+      const children = await gisClient.fetchRegionChildren(selected.region_id);
+      if (requestSequence !== regionLoadSequenceRef.current) return;
+      const childRegions = children.items || [];
+      if (childRegions.length) {
+        setRegionLevels([...regionLevels.slice(0, levelIndex + 1), childRegions]);
+      }
     } catch {
-      setDistricts([]);
-    }
-  };
-
-  const handleSelectDistrict = async (districtId) => {
-    setSelectedDistrictId(districtId);
-    setSelectedSubdivisionId('');
-    setSubdivisions([]);
-    clearSegmentSelection();
-
-    if (!districtId) {
-      if (selectedStateId) focusRegion(selectedStateId, 8);
-      return;
-    }
-
-    focusRegion(districtId, 11);
-    try {
-      const children = await gisClient.fetchRegionChildren(districtId);
-      setSubdivisions(children.items || []);
-    } catch {
-      setSubdivisions([]);
-    }
-  };
-
-  const handleSelectSubdivision = (subId) => {
-    setSelectedSubdivisionId(subId);
-    clearSegmentSelection();
-    if (subId) {
-      focusRegion(subId, 13);
-    } else if (selectedDistrictId) {
-      focusRegion(selectedDistrictId, 11);
+      if (requestSequence === regionLoadSequenceRef.current) {
+        setRegionLevels(regionLevels.slice(0, levelIndex + 1));
+      }
+    } finally {
+      if (requestSequence === regionLoadSequenceRef.current) setLoadingRegionLevel(-1);
     }
   };
 
@@ -460,30 +452,26 @@ export default function SramsGisWorkspace({
   const primaryActiveRegion = allActiveRegions[0] || null;
 
   const handleClearRegionFilters = useCallback(() => {
-    setSelectedStateId('');
-    setSelectedDistrictId('');
-    setSelectedSubdivisionId('');
-    setDistricts([]);
-    setSubdivisions([]);
+    regionLoadSequenceRef.current += 1;
+    setSelectedRegionPath([]);
+    setRegionLevels([states]);
     setSelectedRegionFeature(null);
     setSegmentDetail(null);
     setHighlightedCorridor(null);
     setSegmentReports([]);
     setSegmentError('');
-  }, []);
+  }, [states]);
 
   const handleFocusActiveRegion = useCallback(() => {
-    setSelectedStateId('');
-    setSelectedDistrictId('');
-    setSelectedSubdivisionId('');
-    setDistricts([]);
-    setSubdivisions([]);
+    regionLoadSequenceRef.current += 1;
+    setSelectedRegionPath([]);
+    setRegionLevels([states]);
     setSelectedRegionFeature(null);
     const bounds = bboxToLatLngBounds(primaryActiveRegion?.bbox);
     if (bounds) {
       setFlyToTarget({ bounds, maxZoom: 13 });
     }
-  }, [primaryActiveRegion]);
+  }, [primaryActiveRegion, states]);
 
   const handleResetIndia = useCallback(() => {
     handleClearRegionFilters();
@@ -614,7 +602,7 @@ export default function SramsGisWorkspace({
                       selectedStateId === st.region_id ? 'is-selected' : ''
                     }`}
                     onClick={() => {
-                      handleSelectState(st.region_id);
+                      handleSelectRegionLevel(0, st.region_id);
                       setShowStatesDirectory(false);
                     }}
                   >
@@ -643,16 +631,11 @@ export default function SramsGisWorkspace({
             }}
           />
           <RegionSelector
-            states={states}
-            districts={districts}
-            subdivisions={subdivisions}
-            selectedStateId={selectedStateId}
-            selectedDistrictId={selectedDistrictId}
-            selectedSubdivisionId={selectedSubdivisionId}
+            regionLevels={regionLevels}
+            selectedRegionPath={selectedRegionPath}
             loadingRegions={loadingRegions}
-            onSelectState={handleSelectState}
-            onSelectDistrict={handleSelectDistrict}
-            onSelectSubdivision={handleSelectSubdivision}
+            loadingRegionLevel={loadingRegionLevel}
+            onSelectRegionLevel={handleSelectRegionLevel}
           />
           <MapSearch
             gisClient={gisClient}

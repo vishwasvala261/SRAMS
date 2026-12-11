@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.gis.importer import NationalOsmImporter
 from app.models.gis import AdminRegion, CitizenReport, RoadSegment
+from app.routes import gis_routes
 from tests.conftest import FakeDirectory
 from tests.test_gis_pipeline import write_synthetic_pbf
 
@@ -43,7 +44,6 @@ def test_regions_and_children_endpoints(client, app, database, tmp_path):
 
 def test_road_segments_bbox_and_search_and_summary(client, app, database, tmp_path):
     _seed_gis(app, database, tmp_path)
-
     # Missing or oversized bbox rejected (prevents national GeoJSON dump)
     assert client.get("/api/v1/road-segments").status_code == 400
     assert client.get("/api/v1/road-segments?bbox=68,6,97,37").status_code == 400
@@ -70,6 +70,65 @@ def test_road_segments_bbox_and_search_and_summary(client, app, database, tmp_pa
     assert summary["total_segments"] == summary["unverified_segments"]
     assert summary["assessed_segments"] == 0
     assert summary["green_segments"] == 0
+
+
+def test_gis_summary_returns_contract_for_admin_without_mapped_jurisdiction(client, monkeypatch):
+    monkeypatch.setattr(
+        gis_routes,
+        "_resolve_staff_principal_from_request",
+        lambda optional=True: {"role_type": "administration", "department_id": "MHPN-E2E"},
+    )
+    monkeypatch.setattr(gis_routes, "_extract_authorized_region_ids", lambda principal: [])
+
+    response = client.get("/api/v1/gis/summary")
+
+    assert response.status_code == 200
+    assert response.get_json()["data"] == {
+        "total_segments": 0,
+        "total_road_length_km": 0.0,
+        "assessed_segments": 0,
+        "unverified_segments": 0,
+        "green_segments": 0,
+        "yellow_segments": 0,
+        "red_segments": 0,
+        "high_priority_segments": 0,
+        "total_reports": 0,
+    }
+
+
+def test_nearest_road_segment_requires_scope_and_returns_metric_match(
+    client, app, database, tmp_path, monkeypatch
+):
+    from shapely import wkt
+
+    _seed_gis(app, database, tmp_path)
+    with database.session() as session:
+        segment = session.execute(
+            select(RoadSegment).where(RoadSegment.active.is_(True)).limit(1)
+        ).scalar_one()
+        line = wkt.loads(segment.geometry)
+        lon, lat = line.coords[0]
+        region_id = (
+            segment.municipality_region_id
+            or segment.subdistrict_region_id
+            or segment.district_region_id
+            or segment.state_region_id
+        )
+        segment_id = segment.segment_id
+
+    monkeypatch.setattr(
+        gis_routes,
+        "_resolve_staff_principal_from_request",
+        lambda **kwargs: {"gis_scope": {"authorized_region_ids": [region_id]}},
+    )
+    response = client.get(
+        f"/api/v1/road-segments/nearest?lat={lat}&lon={lon}&max_distance_m=35"
+    )
+    assert response.status_code == 200
+    payload = response.get_json()["data"]
+    assert payload["matched"] is True
+    assert payload["segment"]["properties"]["segment_id"] == segment_id
+    assert payload["distance_m"] <= 1.0
 
 
 def test_vector_tile_generation_and_zoom_filtering(client, app, database, tmp_path):

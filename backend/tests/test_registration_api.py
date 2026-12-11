@@ -86,7 +86,7 @@ def test_forged_names_are_ignored_canonical_names_from_directory(client, databas
 
 # ------------------------------------------------------------- serial numbers
 def test_serial_increments_for_same_prefix_and_day(client):
-    body_types = ["Municipal Corporation", "Municipal Council", "Nagar Panchayat"]
+    body_types = ["MUNICIPAL_CORPORATION", "MUNICIPAL_COUNCIL", "NAGAR_PANCHAYAT"]
     ids = [
         post(
             client,
@@ -107,7 +107,7 @@ def test_serial_grows_beyond_99_without_reset(client, database):
         client,
         official_email="b@test.example.in",
         department_name="Second Dept",
-        governing_body_type="Municipal Council",
+        governing_body_type="MUNICIPAL_COUNCIL",
     ).get_json()
     assert first == "MHPN0712100"
     assert second["department"]["department_id"] == "MHPN0712101"
@@ -120,7 +120,7 @@ def test_same_ddmm_in_a_later_year_never_reuses_an_id(client, clock):
         client,
         official_email="next-year@test.example.in",
         department_name="Another Dept",
-        governing_body_type="Municipal Council",
+        governing_body_type="MUNICIPAL_COUNCIL",
     ).get_json()["department"]["department_id"]
     assert first == "MHPN071201"
     assert second == "MHPN071202"
@@ -338,7 +338,7 @@ def test_concurrent_registrations_never_share_a_department_id(app, database):
             json=make_payload(
                 official_email=f"c{i}@test.example.in",
                 department_name=f"Concurrent Dept {i}",
-                governing_body_id=str(251520 + i),
+                governing_body_id=str(251531 + i),
             ),
         )
         (results if response.status_code == 201 else errors).append(response)

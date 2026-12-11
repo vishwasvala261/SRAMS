@@ -412,6 +412,14 @@ data class RoadAssessmentItem(
     val assessedAt: String
 )
 
+data class AiDetectionItem(
+    val detectionId: String? = null,
+    val damageType: String,
+    val severity: String,
+    val confidence: Double,
+    val modelVersion: String
+)
+
 data class CitizenReportItem(
     val reportId: String,
     val segmentId: String?,
@@ -426,7 +434,8 @@ data class CitizenReportItem(
     val facesDetected: Int = 0,
     val platesDetected: Int = 0,
     val processedImageStorageKey: String?,
-    val submittedAt: String
+    val submittedAt: String,
+    val aiDetections: List<AiDetectionItem> = emptyList()
 )
 
 data class MaintenanceActionItem(
@@ -481,7 +490,9 @@ data class CitizenReportSubmitResult(
     val privacyStatus: String,
     val facesDetected: Int = 0,
     val platesDetected: Int = 0,
-    val processedImageStorageKey: String?
+    val processedImageStorageKey: String?,
+    val aiStatus: String? = null,
+    val aiDetections: List<AiDetectionItem> = emptyList()
 )
 
 data class CivilEngineerPrincipal(

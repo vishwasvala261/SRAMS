@@ -99,12 +99,42 @@ CREATE TABLE IF NOT EXISTS `assignment_activity_history` (
     ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Extend existing inspections table with nullable assignment_id and submitted_assignment_key (run safely via init_db.py if already present)
-ALTER TABLE `inspections`
-  ADD COLUMN `assignment_id` VARCHAR(32) NULL DEFAULT NULL AFTER `inspection_id`,
-  ADD COLUMN `submitted_assignment_key` VARCHAR(32) NULL DEFAULT NULL AFTER `assignment_id`,
-  ADD UNIQUE KEY `uq_inspections_submitted_assignment` (`submitted_assignment_key`),
-  ADD KEY `ix_inspections_assignment_id` (`assignment_id`),
-  ADD CONSTRAINT `fk_inspections_assignment_id`
-    FOREIGN KEY (`assignment_id`) REFERENCES `inspection_assignments` (`assignment_id`)
-    ON DELETE SET NULL ON UPDATE CASCADE;
+-- Extend existing inspections table with nullable assignment_id and submitted_assignment_key (idempotent)
+SET @c007_a := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inspections' AND COLUMN_NAME = 'assignment_id');
+SET @s007_a := IF(@c007_a = 0, 'ALTER TABLE `inspections` ADD COLUMN `assignment_id` VARCHAR(32) NULL DEFAULT NULL AFTER `inspection_id`', 'SELECT 1');
+PREPARE p007_a FROM @s007_a; EXECUTE p007_a; DEALLOCATE PREPARE p007_a;
+
+SET @c007_b := (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inspections' AND COLUMN_NAME = 'submitted_assignment_key');
+SET @s007_b := IF(@c007_b = 0, 'ALTER TABLE `inspections` ADD COLUMN `submitted_assignment_key` VARCHAR(32) NULL DEFAULT NULL AFTER `assignment_id`', 'SELECT 1');
+PREPARE p007_b FROM @s007_b; EXECUTE p007_b; DEALLOCATE PREPARE p007_b;
+
+SET @u007 := (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inspections' AND INDEX_NAME = 'uq_inspections_submitted_assignment');
+SET @su007 := IF(@u007 = 0, 'ALTER TABLE `inspections` ADD UNIQUE KEY `uq_inspections_submitted_assignment` (`submitted_assignment_key`)', 'SELECT 1');
+PREPARE pu007 FROM @su007; EXECUTE pu007; DEALLOCATE PREPARE pu007;
+
+SET @i007 := (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inspections' AND INDEX_NAME = 'ix_inspections_assignment_id');
+SET @si007 := IF(@i007 = 0, 'ALTER TABLE `inspections` ADD KEY `ix_inspections_assignment_id` (`assignment_id`)', 'SELECT 1');
+PREPARE pi007 FROM @si007; EXECUTE pi007; DEALLOCATE PREPARE pi007;
+
+-- Detect the relationship itself rather than one expected name. ORM-created
+-- schemas may already contain the equivalent FK under MySQL's generated name;
+-- checking only fk_inspections_assignment_id would add a redundant constraint.
+-- Deployment preflight must stop if the same column relationship exists with
+-- different referenced columns or referential actions.
+SET @fk007 := (
+  SELECT COUNT(*)
+  FROM information_schema.KEY_COLUMN_USAGE k
+  JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+    ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA
+   AND r.TABLE_NAME = k.TABLE_NAME
+   AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+  WHERE k.TABLE_SCHEMA = DATABASE()
+    AND k.TABLE_NAME = 'inspections'
+    AND k.COLUMN_NAME = 'assignment_id'
+    AND k.REFERENCED_TABLE_NAME = 'inspection_assignments'
+    AND k.REFERENCED_COLUMN_NAME = 'assignment_id'
+    AND r.DELETE_RULE = 'SET NULL'
+    AND r.UPDATE_RULE = 'CASCADE'
+);
+SET @sfk007 := IF(@fk007 = 0, 'ALTER TABLE `inspections` ADD CONSTRAINT `fk_inspections_assignment_id` FOREIGN KEY (`assignment_id`) REFERENCES `inspection_assignments` (`assignment_id`) ON DELETE SET NULL ON UPDATE CASCADE', 'SELECT 1');
+PREPARE pfk007 FROM @sfk007; EXECUTE pfk007; DEALLOCATE PREPARE pfk007;

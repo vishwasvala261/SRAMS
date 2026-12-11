@@ -99,7 +99,7 @@ export default function MapSearch({
         selectedRegionFeature?.name ||
         searchMeta.location_context?.query ||
         'Selected region';
-      return `${regionLabel} is geographically mapped in India's administrative hierarchy (${searchMeta.location_context?.activation_status || 'inactive'}), but has no imported SRAMS road records yet. Clear location filters to search across currently imported records (132,307 segments in Pune PMC).`;
+      return `${regionLabel} is geographically mapped in India's administrative hierarchy (${searchMeta.location_context?.activation_status || 'inactive'}), but has no imported SRAMS road records yet. Clear location filters to search across the SRAMS road records currently available.`;
     }
     if (hasRegionFilter && selectedRegionFeature && !selectedRegionFeature.has_active_roads) {
       return `No matching imported road records inside ${selectedRegionFeature.name}. Clear the region filter to search across all imported GIS records nationwide.`;

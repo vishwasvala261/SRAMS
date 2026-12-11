@@ -6,13 +6,13 @@ import os
 from app import create_app
 from app.config import build_database_url
 from init_db import ensure_mysql_database_and_tables
+from app.schema_safety import schema_bootstrap_enabled
 
 logger = logging.getLogger("srams.runner")
 
 
 def _bootstrap_schema_if_configured() -> None:
-    auto_bootstrap = os.environ.get("SRAMS_AUTO_SCHEMA_BOOTSTRAP", "1").strip().lower()
-    if auto_bootstrap in {"0", "false", "no"}:
+    if not schema_bootstrap_enabled():
         logger.info("SRAMS_AUTO_SCHEMA_BOOTSTRAP is disabled; skipping startup schema bootstrap.")
         return
 

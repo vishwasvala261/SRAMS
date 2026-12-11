@@ -2,6 +2,8 @@
 -- Introduces `road_corridors` (Parent Road) and nullable `road_segments.road_id` FK.
 -- Safe for already-populated databases: never deletes, recreates, or mutates existing segment UUIDs.
 -- Target database: active schema (`DATABASE()`, e.g. `srams_db`).
+-- Aiven compatibility: region identifier FKs and road_ids use utf8mb4_0900_ai_ci,
+-- matching the verified live admin_regions.region_id and road_segments table collation.
 
 CREATE TABLE IF NOT EXISTS road_corridors (
   road_id VARCHAR(36) NOT NULL,
@@ -45,7 +47,7 @@ CREATE TABLE IF NOT EXISTS road_corridors (
   CONSTRAINT fk_road_corridors_municipality FOREIGN KEY (municipality_region_id) REFERENCES admin_regions (region_id) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
--- 1. Conditionally add `road_segments.road_id` with explicit MySQL 8.4 collation matching `road_corridors.road_id`
+-- 1. Conditionally add `road_segments.road_id` matching `road_corridors.road_id` collation (`utf8mb4_0900_ai_ci`)
 SET @col_exists := (
   SELECT COUNT(*)
   FROM information_schema.COLUMNS

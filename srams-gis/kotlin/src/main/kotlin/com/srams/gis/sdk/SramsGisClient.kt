@@ -3,6 +3,7 @@ package com.srams.gis.sdk
 import com.srams.gis.contracts.ActiveCoverageRegion
 import com.srams.gis.contracts.AdminRegionSummary
 import com.srams.gis.contracts.AdminRegionType
+import com.srams.gis.contracts.AiDetectionItem
 import com.srams.gis.contracts.ApiErrorDetail
 import com.srams.gis.contracts.AuthRoleType
 import com.srams.gis.contracts.BoundingBox
@@ -570,9 +571,31 @@ class SramsGisClient(
                 facesDetected = r.optInt("faces_detected", 0),
                 platesDetected = r.optInt("plates_detected", 0),
                 processedImageStorageKey = r.optString("processed_image_storage_key", "").ifEmpty { null },
-                submittedAt = r.optString("submitted_at", "")
+                submittedAt = r.optString("submitted_at", ""),
+                aiDetections = parseAiDetections(r.optJSONArray("ai_detections"))
             )
         }
+    }
+
+    fun fetchCitizenReport(reportId: String): CitizenReportItem {
+        val r = getData("$v1Base/reports/${enc(reportId)}")
+        return CitizenReportItem(
+            reportId = r.getString("report_id"),
+            segmentId = r.optString("segment_id", "").ifEmpty { null },
+            latitude = r.getDouble("latitude"),
+            longitude = r.getDouble("longitude"),
+            locationAccuracyM = if (r.isNull("location_accuracy_m")) null else r.optDouble("location_accuracy_m"),
+            issueType = r.optString("issue_type", "").ifEmpty { null },
+            description = r.optString("description", "").ifEmpty { null },
+            matchingStatus = r.optString("matching_status", ""),
+            processingStatus = r.optString("processing_status", "received"),
+            privacyStatus = r.optString("privacy_status", ""),
+            facesDetected = r.optInt("faces_detected", 0),
+            platesDetected = r.optInt("plates_detected", 0),
+            processedImageStorageKey = r.optString("processed_image_storage_key", "").ifEmpty { null },
+            submittedAt = r.optString("submitted_at", ""),
+            aiDetections = parseAiDetections(r.optJSONArray("ai_detections"))
+        )
     }
 
     fun getReportPreviewUrl(reportId: String): String =
@@ -673,7 +696,9 @@ class SramsGisClient(
             privacyStatus = data.optString("privacy_status", ""),
             facesDetected = data.optInt("faces_detected", 0),
             platesDetected = data.optInt("plates_detected", 0),
-            processedImageStorageKey = data.optString("processed_image_storage_key", "").ifEmpty { null }
+            processedImageStorageKey = data.optString("processed_image_storage_key", "").ifEmpty { null },
+            aiStatus = data.optString("ai_status", "").ifEmpty { null },
+            aiDetections = parseAiDetections(data.optJSONArray("ai_detections"))
         )
     }
 
@@ -980,6 +1005,20 @@ class SramsGisClient(
             scopeLevel = p.optString("scope_level", "unmapped"),
             authorizedRegionIds = parseStringList(p.optJSONArray("authorized_region_ids"))
         )
+
+    private fun parseAiDetections(arr: JSONArray?): List<AiDetectionItem> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).map { idx ->
+            val d = arr.getJSONObject(idx)
+            AiDetectionItem(
+                detectionId = d.optString("detection_id", "").ifEmpty { null },
+                damageType = d.optString("damage_type", "unknown"),
+                severity = d.optString("severity", "moderate"),
+                confidence = d.optDouble("confidence", 0.0),
+                modelVersion = d.optString("model_version", "yolov8s-rdd2022")
+            )
+        }
+    }
 
     private fun parseBbox(arr: JSONArray): BoundingBox =
         BoundingBox(arr.getDouble(0), arr.getDouble(1), arr.getDouble(2), arr.getDouble(3))

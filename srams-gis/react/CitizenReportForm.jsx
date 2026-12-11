@@ -288,6 +288,21 @@ export default function CitizenReportForm({
               {(Number(result.faces_detected) > 0 || Number(result.plates_detected) > 0) &&
                 ` · Redacted ${result.faces_detected || 0} face(s), ${result.plates_detected || 0} plate(s)`}
             </div>
+            {(result.ai_status || (Array.isArray(result.ai_detections) && result.ai_detections.length > 0)) && (
+              <div>
+                AI Analysis ({result.ai_model_version || 'YOLOv8'}):{' '}
+                {Array.isArray(result.ai_detections) && result.ai_detections.length > 0 ? (
+                  result.ai_detections
+                    .map(
+                      (det) =>
+                        `${String(det.damage_type || '').replace('_', ' ')} (${Math.round(Number(det.confidence || 0) * 100)}%, ${det.severity})`
+                    )
+                    .join(' · ')
+                ) : (
+                  <strong>{result.ai_status}</strong>
+                )}
+              </div>
+            )}
             {result.duplicate_of_report_id && (
               <div>Linked to duplicate report cluster: {result.duplicate_group_id.slice(0, 8)}&hellip;</div>
             )}

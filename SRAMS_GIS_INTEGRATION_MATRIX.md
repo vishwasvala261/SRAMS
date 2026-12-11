@@ -1,0 +1,48 @@
+# SRAMS GIS Integration Matrix
+
+Date: 2026-12-11 (Asia/Kolkata)  
+Scope: Phase 2 source and live-schema audit of React/Vite, Flask/SQLAlchemy GIS, GIS SDK, Android, inspection, citizen, maintenance, and directory modules. This is a dependency audit, not a claim of nationwide data coverage.
+
+## Shared geographic foundation
+
+| Layer | Inspected files | Current implementation | Status / gap |
+|---|---|---|---|
+| Region model | `backend/app/models/gis.py` (`AdminRegion`, `GisSourceMapping`) | Parent ID, region type, admin level, country code, OSM relation ID, LGD code, geometry/bbox, source and activation fields; source mappings allow multiple external identifiers. | `IMPLEMENTED`; no separate alternate-name relation or verified official code catalog. Live Aiven has only three Pune/Maharashtra boundaries. |
+| Road model | `backend/app/models/gis.py` (`RoadCorridor`, `RoadSegment`, `RoadSegmentSource`, `RoadSegmentRelationship`, `RoadWayMetadata`) | Stable SRAMS UUIDs; separate corridor/segment/provenance/lineage; SRID 4326 geometry and metric segment length. | `IMPLEMENTED` in code; `RoadCorridor` and `road_segments.road_id` absent from Aiven pending migration 015; Aiven has zero roads. |
+| Region and road APIs | `backend/app/routes/gis_routes.py`; `srams-gis/core/gisClient.ts` | Region list/detail/children, bbox segment query, road and segment search/detail, nearest-segment match, coverage, overview, MVT tiles, principal scope, citizen reports, maintenance and inspections. | `IMPLEMENTED`; nearest search is road-data dependent; no general forward/reverse-geocode or point-to-jurisdiction API contract. |
+| Spatial math | `backend/app/gis/geometry_utils.py`, `segmentation.py`, `mvt_service.py`, `search_service.py` | WGS84 interchange/storage; longitude/latitude geometry order; metric projection/distance; spatial filtering and zoom-tiered tiles. | `IMPLEMENTED` / previously tested locally; live Aiven road queries cannot demonstrate road coverage. |
+| Coverage and activation | `backend/app/gis/coverage.py`, `national_overview.py`, `gis_routes.py`; `ActiveCoverageLayer.jsx` | Region activation and actual road-data coverage are modeled separately; viewport API and active coverage layers. | `IMPLEMENTED`; current Aiven has boundary-only coverage and zero road assets. |
+| Import/provenance | `backend/app/gis/importer.py`, `osm_ingestion/*`, `gis_source_mappings`, `gis_import_batches`, `road_segment_sources` | OSM ingest, segmentation, batch lineage, staged validation and promotion tooling. | `IMPLEMENTED` but pilot comments/checks remain Pune-specific; no source registry with verified license/owner/update metadata; Aiven import/batch tables have zero records. No Aiven/nationwide import authorized. |
+| Basemap and tile selection | `srams-gis/react/GISBaseLayer.jsx`, `srams-gis/core/tileProvider.ts`, `ExternalTileProviderConfig.js` | Leaflet/OSM tiles with configured MapTiler fallback and attribution; separated from SRAMS vector road layer. | `IMPLEMENTED`; do not infer SRAMS assets from visible basemap tiles. |
+
+## Module dependency map
+
+| Application module | Geographic dependency and files | Current status | Required work / blocker |
+|---|---|---|---|
+| National GIS workspace | `srams-gis/react/SramsGisWorkspace.jsx`, `GISMap.jsx`, `RegionSelector.jsx`, `MapSearch.jsx`, `RoadSegmentLayer.jsx`, `VectorRoadLayer.jsx`, `ActiveCoverageLayer.jsx`; website adapters under `src/components/gis/` | Shared reusable workspace; children come from `/regions/<id>/children`. Region selector was changed in this checkpoint from a fixed three-level chain to a data-driven child chain. | `IMPLEMENTED`; deep child lists need paginated/search API for wards/villages scale. Road selection remains data-blocked on Aiven. |
+| Administrator inspection scheduling | `src/pages/admin/AdminScheduleInspection.jsx`, `src/components/inspections/InspectionLocationPicker.jsx`, `backend/app/routes/assignment_routes.py`, `backend/app/services/assignment_service.py`, `backend/app/gis/inspection_location.py` | Administrator has shared map/search picker and selects engineer; assignment saves picker payload when available. Server validates selected segments against department region scope. | `IN_PROGRESS`; unmatched manual pins cannot currently be confirmed; endpoint/service conditionally validates only when a segment ID exists, leaving manual-coordinate jurisdiction validation to implement. Assigned-location fields require migration 016. Engineer jurisdiction matching is not proven. |
+| Engineer inspection | `src/pages/engineer/NewInspection.jsx`, `MyScheduledInspections.jsx`, `backend/app/services/inspection_service.py`, `backend/app/models/inspection.py` | Assigned road context is prefilled; picker is read-only for scheduled assignments; independent inspection can use map selection. | `BLOCKED` for specified workflow: assigned coordinates are not modeled separately from engineer actual coordinates; no actual GPS accuracy/capture timestamp/bearing/discrepancy state contract. 016 is approval-gated and does not fully define all actual-location evidence fields. |
+| Admin dashboard and road detail | `src/pages/admin/AdminDashboard.jsx`, `DashboardMapWorkspace.jsx`, shared `SramsGisWorkspace`, road details and maintenance panels | Uses shared GIS APIs and filters. | `IMPLEMENTED` against supported APIs; meaningful road KPIs are `BLOCKED` on Aiven because road data/maintenance rows are empty. |
+| Citizen reporting | `srams-gis/react/CitizenReportForm.jsx`, `ReportHistoryPanel.jsx`, `backend/app/routes/gis_routes.py`, `ai_damage_service.py`, `privacy_service.py` | GPS/image report, segment matching, privacy redaction, optional YOLO inference, AI/citizen data separation. | `IMPLEMENTED`; Aiven report/AI tables have zero rows; live persistence/inference flow not verified. |
+| Road health and maintenance | `assessment_service.py`, `constants.py`, `RoadInspectionPanel.jsx`, `RoadAssessmentHistory.jsx`, `road_maintenance_actions` | RHI breakdown and maintenance association implemented in code. | `IMPLEMENTED` in source; live score/maintenance result unavailable because no Aiven road segments/actions. |
+| Department location directory | `src/services/locationService.js`, `backend/app/routes/location_routes.py`, `directory_service.py`, `fallback_directory.py` | Separate registration lookup API with external LGD/provider integration and fallback data. | `IN_PROGRESS`; fallback directory includes Pune-specific district/block values and is not the canonical GIS region hierarchy. Migrate callers to common region service where authoritative verified hierarchy exists. |
+| Shared web auth/client | `src/services/gisService.js`, `engineerAuthService.js`, GIS client | Cookie/Bearer auth and common `/api/v1` client. | `IMPLEMENTED`; every geographic API still needs consistent scope enforcement and tests. |
+| Android citizen client | `srams-gis/android-app/.../MainActivity.kt`, `CitizenReportActivity.kt`, `ReportHistoryStore.kt`; shared `srams-gis/kotlin` SDK | MapLibre, GPS, local-only history, photo upload and report status polling. | Kotlin SDK previously passed JVM verification; Android APK not built because Android SDK was unavailable. No Android administrator/engineer assignment client exists. |
+
+## Findings from nationwide-readiness search
+
+- `InspectionLocationPicker.jsx` had a Pune-centered default; changed to the shared India map center and zoom 4.
+- `MapSearch.jsx` advertised a fixed historical “132,307 segments in Pune PMC” count; changed to a current-data-neutral message.
+- `_resolve_department_gis_context` had a Pune-specific southern viewport; changed to use the selected region's bounding-box center and region name.
+- `backend/app/gis/regions.py`'s packaged verified-boundary catalog contains only `pune-pmc`; database-backed lookup and explicit GeoJSON loading are generic, but source onboarding is not nationwide-complete.
+- `backend/app/routes/gis_routes.py` has region child retrieval and road nearest matching, but not a general coordinate-to-jurisdiction endpoint or forward/reverse geocoding contract.
+- Search examples mentioning Pune are examples only. Pune-specific importer fixtures, boundary data, normalization, fallback directory entries and preservation checks are pilot assets/logic; they must not be treated as national coverage.
+- Coordinate conventions observed: public/API inputs use `(latitude, longitude)` fields and Leaflet `[lat, lon]`; WKT/GeoJSON/MySQL geometry uses `(longitude, latitude)`. Shared contracts and tests must preserve this distinction.
+- One current database engine path is configured from the external Aiven `.env`. `backend/app/config.py` has a `127.0.0.1` default fallback when environment variables are missing; tests can use SQLite. The OSM staging store receives a separate explicit URL and creates staging tables in that store. Aiven remains exclusive for active SRAMS application data.
+
+## Verification evidence and next actions
+
+- Inspected React GIS and inspection components, GIS API routes/services/models, importer and OSM staging modules, location directory routes/services, Kotlin SDK, Android citizen app, and backend DB configuration.
+- Aiven revalidation: TLS verified; 30 tables/107 rows; three valid SRID 4326 boundaries; zero road segments; see `SRAMS_AIVEN_CURRENT_BASELINE.md`.
+- `npm run build`: passed (184 modules); pre-existing CSS syntax and chunk-size warnings remain. Shared GIS Node tests: 29/29 passed.
+- Next: document the target architecture, verified source/data strategy, API contracts, and approval-gated inspection-location DDL. Then implement isolated, schema-independent improvements with unit tests. No Aiven schema change or data import is authorized.

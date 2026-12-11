@@ -17,7 +17,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy import func, inspect as sa_inspect, select, text
 
-from ..config import BACKEND_DIR
+from ..config import BACKEND_DIR, default_gis_backup_dir, default_gis_partitions_dir
 from ..database import Database
 from ..models.gis import AdminRegion, RoadSegment, RoadSegmentSource, RoadWayMetadata
 from .migrate import _split_sql_statements
@@ -114,7 +114,7 @@ def _scan_matching_way_metadata(
 
 def inspect_metadata_backfill_plan(
     database: Database,
-    partitions_dir: str = "D:/SRAMS_DATA/partitions",
+    partitions_dir: Optional[str] = None,
     partition_files: Optional[Sequence[str]] = None,
 ) -> Dict[str, object]:
     """
@@ -124,6 +124,7 @@ def inspect_metadata_backfill_plan(
     if not database.is_configured or database.engine is None:
         raise RuntimeError("Database is not configured.")
 
+    partitions_dir = partitions_dir or default_gis_partitions_dir()
     all_paths = discover_partition_files(partitions_dir, explicit_files=partition_files)
     with database.session() as session:
         dialect = session.get_bind().dialect.name
@@ -245,9 +246,9 @@ def inspect_metadata_backfill_plan(
 
 def apply_metadata_backfill(
     database: Database,
-    partitions_dir: str = "D:/SRAMS_DATA/partitions",
+    partitions_dir: Optional[str] = None,
     partition_files: Optional[Sequence[str]] = None,
-    backup_dir: str = "D:/SRAMS_DATA/backups",
+    backup_dir: Optional[str] = None,
     batch_size: int = 1000,
 ) -> Dict[str, object]:
     """
@@ -257,6 +258,8 @@ def apply_metadata_backfill(
     if not database.is_configured or database.engine is None:
         raise RuntimeError("Database is not configured.")
 
+    partitions_dir = partitions_dir or default_gis_partitions_dir()
+    backup_dir = backup_dir or default_gis_backup_dir()
     dry = inspect_metadata_backfill_plan(
         database=database, partitions_dir=partitions_dir, partition_files=partition_files
     )

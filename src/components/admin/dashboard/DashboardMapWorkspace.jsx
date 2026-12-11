@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AdminUiIcon } from '../../Icons.jsx';
 import '../../../../srams-gis/react/styles.css';
+import { INDIA_CENTER, INDIA_INITIAL_ZOOM } from '../../gis/constants.js';
 import GISMap from '../../gis/GISMap.jsx';
 
 export default function DashboardMapWorkspace({
@@ -13,7 +14,11 @@ export default function DashboardMapWorkspace({
   tileState = null,
   selectedSegmentFeature = null,
   highlightedCorridor = null,
+  activeCoverageRegions = [],
   reports = [],
+  conditionFilter = '',
+  highwayFilter = '',
+  priorityFilter = '',
   showBoundaries = true,
   showReports = true,
   flyToTarget = null,
@@ -24,13 +29,14 @@ export default function DashboardMapWorkspace({
 }) {
   const isConfigured = Boolean(gisContext?.gis_configured && gisContext?.initial_viewport);
   const viewport = gisContext?.initial_viewport;
+  const effectiveCenter = isConfigured ? [viewport.lat, viewport.lon] : INDIA_CENTER;
+  const effectiveZoom = isConfigured ? viewport.zoom : INDIA_INITIAL_ZOOM;
   const [resetTarget, setResetTarget] = useState(null);
 
   const handleResetMap = () => {
-    if (!viewport) return;
     setResetTarget({
-      center: [viewport.lat, viewport.lon],
-      zoom: viewport.zoom,
+      center: effectiveCenter,
+      zoom: effectiveZoom,
       _ts: Date.now(),
     });
   };
@@ -45,7 +51,7 @@ export default function DashboardMapWorkspace({
           Road Condition Map
           {viewport?.label ? ` — ${viewport.label}` : ''}
         </h2>
-        {isConfigured && !gisLoading && (
+        {!gisLoading && (
           <button
             type="button"
             className="srams-map-reset-btn"
@@ -88,37 +94,52 @@ export default function DashboardMapWorkspace({
             </span>
             <p className="srams-map-empty-title">Loading department GIS jurisdiction...</p>
           </div>
-        ) : isConfigured ? (
-          <GISMap
-            gisClient={gisClient}
-            tileConfig={tileState?.activeConfig}
-            tileState={tileState}
-            initialCenter={[viewport.lat, viewport.lon]}
-            initialZoom={viewport.zoom}
-            showBoundaries={showBoundaries}
-            showReports={showReports}
-            selectedSegmentFeature={selectedSegmentFeature}
-            highlightedCorridor={highlightedCorridor}
-            reports={reports}
-            flyToTarget={resetTarget || flyToTarget}
-            onSelectSegment={onSelectSegment}
-            onViewportChange={onViewportChange}
-            onTileLoad={onTileLoad}
-            onTileError={onTileError}
-          />
         ) : (
-          <div className="srams-map-empty-state" data-testid="gis-unconfigured-state">
-            <span className="srams-map-empty-icon" aria-hidden="true">
-              <AdminUiIcon name="map" size={26} />
-            </span>
-            <p className="srams-map-empty-title">
-              GIS coverage is not yet configured for your department.
-            </p>
-            <p className="srams-map-empty-desc">
-              {gisError ||
-                'Your department does not currently have an active GIS boundary mapping. Other dashboard modules remain available.'}
-            </p>
-          </div>
+          <>
+            {!isConfigured && (
+              <div
+                className="srams-corridor-geometry-notice"
+                role="status"
+                data-testid="gis-unconfigured-state"
+                style={{
+                  position: 'absolute',
+                  top: '10px',
+                  left: '52px',
+                  right: '12px',
+                  zIndex: 800,
+                  background: 'rgba(15, 23, 42, 0.88)',
+                  color: '#f8fafc',
+                  padding: '6px 10px',
+                  borderRadius: '6px',
+                  fontSize: '0.82rem',
+                }}
+              >
+                {gisError ||
+                  'Department boundary is not yet mapped — displaying India OSM basemap & active SRAMS layers.'}
+              </div>
+            )}
+            <GISMap
+              gisClient={gisClient}
+              tileConfig={tileState?.activeConfig}
+              tileState={tileState}
+              initialCenter={effectiveCenter}
+              initialZoom={effectiveZoom}
+              conditionFilter={conditionFilter}
+              highwayFilter={highwayFilter}
+              priorityFilter={priorityFilter}
+              showBoundaries={showBoundaries}
+              showReports={showReports}
+              activeCoverageRegions={activeCoverageRegions}
+              selectedSegmentFeature={selectedSegmentFeature}
+              highlightedCorridor={highlightedCorridor}
+              reports={reports}
+              flyToTarget={resetTarget || flyToTarget}
+              onSelectSegment={onSelectSegment}
+              onViewportChange={onViewportChange}
+              onTileLoad={onTileLoad}
+              onTileError={onTileError}
+            />
+          </>
         )}
       </div>
     </section>

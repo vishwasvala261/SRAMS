@@ -31,6 +31,7 @@ export default function VectorRoadLayer({
   priorityFilter = '',
   cacheBuster = 0,
   showBoundaries = true,
+  interactive = true,
   onSelectSegment,
   onSelectMapRegion,
   onTileError,
@@ -62,7 +63,7 @@ export default function VectorRoadLayer({
 
         gridLayer = L.vectorGrid.protobuf(tileUrl, {
           rendererFactory: L.canvas.tile,
-          interactive: true,
+          interactive,
           maxNativeZoom: 16,
           keepBuffer: 0,
           updateWhenZooming: false,
@@ -139,6 +140,7 @@ export default function VectorRoadLayer({
     priorityFilter,
     cacheBuster,
     showBoundaries,
+    interactive,
   ]);
 
   return null;

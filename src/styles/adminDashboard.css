@@ -4793,6 +4793,49 @@
   margin: auto;
 }
 
+.srams-location-picker {
+  max-width: 1180px;
+  padding: 1.1rem;
+}
+.srams-location-picker-header,
+.srams-location-picker-summary footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.srams-location-picker-header h2 { margin: 0; }
+.srams-location-picker-header p { margin: .35rem 0 0; color: var(--text-secondary); }
+.srams-location-picker-search { max-height: 255px; overflow: auto; margin: .85rem 0; }
+.srams-location-picker-search form > label { display:block; font-weight:600; margin-bottom:.35rem; }
+.srams-location-search-row { display:flex; gap:.5rem; }
+.srams-location-search-row input { flex:1; min-width:0; }
+.srams-location-picker-search > p,
+.srams-location-selected-area { margin:.4rem 0; color:var(--text-secondary); font-size:.83rem; }
+.srams-location-search-results { list-style:none; padding:0; margin:.4rem 0; display:grid; gap:.35rem; }
+.srams-location-search-results button { width:100%; display:grid; text-align:left; gap:.12rem; padding:.55rem .65rem; border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-surface); color:var(--text-primary); }
+.srams-location-search-results button:hover,
+.srams-location-search-results button:focus-visible { border-color:#2a7b76; outline-color:#2a7b76; }
+.srams-location-search-results span,
+.srams-location-search-results small { color:var(--text-secondary); font-size:.78rem; }
+.srams-location-pin-status { display:block; margin-top:.5rem; font-size:.78rem; color:var(--text-secondary); }
+.srams-asgn-map-btn { min-width:max-content; display:inline-flex; align-items:center; gap:.35rem; }
+.srams-location-picker-map { height: min(54vh, 560px); min-height: 320px; overflow: hidden; border-radius: 12px; }
+.srams-location-picker-map .gis-map-frame,
+.srams-location-picker-map .gis-leaflet-container { width: 100%; height: 100%; }
+.srams-location-picker-summary { padding-top: .8rem; }
+.srams-location-picker-summary dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem 1rem; margin: .75rem 0; }
+.srams-location-picker-summary dl div { min-width: 0; }
+.srams-location-picker-summary dt { font-size: .72rem; color: var(--text-secondary); }
+.srams-location-picker-summary dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.srams-location-picker-summary footer { justify-content: flex-end; padding-top: .5rem; }
+.srams-inspection-map-location { display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }
+@media (max-width: 720px) {
+  .srams-location-picker { padding: .75rem; }
+  .srams-location-picker-map { height: 48vh; min-height: 280px; }
+  .srams-location-picker-summary dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .srams-insp-success-modal {
   max-width: 500px;
   padding: 2rem 1.75rem 1.65rem;

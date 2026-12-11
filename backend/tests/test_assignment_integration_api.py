@@ -25,6 +25,7 @@ from app.models import (
     InspectionAssignment,
     Notification,
 )
+from app.models.gis import AdminRegion
 from app.services.id_generation_service import IST
 from .conftest import make_payload
 
@@ -581,3 +582,66 @@ def test_road_lookup_adapter_and_engineer_assignment_edits(app, clock):
     updated = upd.get_json()["assignment"]
     assert updated["location"] == "FTII Main Gate to Nal Stop"
     assert len(updated["activity_history"]) == 2
+
+
+def test_unmatched_manual_pin_assignment_persists_without_road_ids(app, clock, database):
+    env = _setup_departments_and_users(app)
+    client, _admin_id, csrf = env["admin_a1"]
+    _client, engineer_id, _csrf = env["eng_a1"]
+
+    region_wkt = "POLYGON((73.7 18.4, 74.0 18.4, 74.0 18.6, 73.7 18.6, 73.7 18.4))"
+    with database.session() as session, session.begin():
+        session.add(AdminRegion(
+            region_id="phase3a-authorized-pmc",
+            name="Pune Municipal Corporation",
+            name_key="punemunicipalcorporation",
+            region_type="municipality",
+            lgd_code="251530",
+            geometry=region_wkt,
+            min_lon=73.7,
+            min_lat=18.4,
+            max_lon=74.0,
+            max_lat=18.6,
+            verification_status="verified",
+            activation_status="active",
+        ))
+
+    response = client.post(
+        "/api/admin/inspections/assignments",
+        json={
+            "road_id": None,
+            "road_name": "Unmatched map pin",
+            "location": "Confirmed field location",
+            "assigned_engineer_id": engineer_id,
+            "deadline": (clock.moment + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M"),
+            "road_segment_id": None,
+            "latitude": 18.52,
+            "longitude": 73.85,
+            "location_match_status": "unmatched",
+            "location_source": "manual_pin",
+            "manual_pin_confirmed": True,
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert response.status_code == 201, response.get_json()
+    payload = response.get_json()["assignment"]
+    assert payload["road_id"] is None
+    assert payload["normalized_road_id"] is None
+    assert payload["road_segment_id"] is None
+    assert payload["location_match_status"] == "unmatched"
+    assert payload["location_source"] == "manual_pin"
+    assert payload["latitude"] == 18.52
+    assert payload["longitude"] == 73.85
+
+    with database.session() as session:
+        persisted = session.execute(
+            select(InspectionAssignment).where(
+                InspectionAssignment.assignment_id == payload["assignment_id"]
+            )
+        ).scalar_one()
+        assert persisted.road_id is None
+        assert persisted.normalized_road_id is None
+        assert persisted.active_road_key is None
+        assert persisted.location_match_status == "unmatched"
+        assert persisted.location_source == "manual_pin"

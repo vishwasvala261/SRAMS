@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy import func, select, text
 
+from ...config import default_gis_data_dir
 from ...database import Database
 from ...models.gis import (
     AdminRegion,
@@ -21,8 +22,9 @@ from ...models.gis import (
 from ...models.auth_roles import RoadMaintenanceAction
 
 
-def capture_baseline(database: Database, *, data_dir: str = "D:/SRAMS_DATA") -> Dict[str, object]:
+def capture_baseline(database: Database, *, data_dir: Optional[str] = None) -> Dict[str, object]:
     """Capture read-only integrity baseline of existing Pune and SRAMS GIS tables."""
+    data_dir = data_dir or default_gis_data_dir()
     with database.session() as s:
         total_segments = int(s.scalar(select(func.count()).select_from(RoadSegment)) or 0)
         active_segments = int(

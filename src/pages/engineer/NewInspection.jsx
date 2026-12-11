@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AdminUiIcon } from '../../components/Icons.jsx';
 import EngineerPortalShell from '../../components/engineer/portal/EngineerPortalShell.jsx';
 import InspectionPhotoUploader from '../../components/engineer/inspections/InspectionPhotoUploader.jsx';
+import InspectionLocationPicker from '../../components/inspections/InspectionLocationPicker.jsx';
 import InspectionReviewScreen from '../../components/engineer/inspections/InspectionReviewScreen.jsx';
 import InspectionSubmissionSuccess from '../../components/engineer/inspections/InspectionSubmissionSuccess.jsx';
 import InspectionWizardStepper from '../../components/engineer/inspections/InspectionWizardStepper.jsx';
@@ -43,6 +44,7 @@ const STEP_INDEX_BY_FIELD = {
   road_id: 1,
   road_name: 1,
   road_location: 1,
+  road_segment_id: 1,
   additional_location_details: 1,
   photographs: 2,
   is_damage_present: 3,
@@ -76,6 +78,8 @@ export default function NewInspection() {
   const [activeRoadWarning, setActiveRoadWarning] = useState('');
   const [inspectionId, setInspectionId] = useState('');
   const [form, setForm] = useState(createEmptyInspectionForm);
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [capturingActualLocation, setCapturingActualLocation] = useState(false);
   const [photos, setPhotos] = useState([]);
 
   const [fieldErrors, setFieldErrors] = useState({});
@@ -91,6 +95,34 @@ export default function NewInspection() {
 
   const currentStep = WIZARD_STEPS[stepIndex] || WIZARD_STEPS[0];
   const isSubmittedScreen = Boolean(submittedRecord);
+
+  const captureActualLocation = () => {
+    if (!navigator.geolocation) {
+      setBanner({ type: 'error', text: 'This device does not provide GPS location.' });
+      return;
+    }
+    setCapturingActualLocation(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords, timestamp }) => {
+        setForm((prev) => ({
+          ...prev,
+          actual_latitude: coords.latitude,
+          actual_longitude: coords.longitude,
+          actual_gps_accuracy_m: coords.accuracy,
+          actual_location_captured_at: new Date(timestamp || Date.now()).toISOString(),
+          actual_location_source: 'gps',
+        }));
+        setIsDirty(true);
+        setBanner({ type: 'success', text: `Actual inspection GPS captured (±${Math.round(coords.accuracy)} m). This is stored separately from the assigned target.` });
+        setCapturingActualLocation(false);
+      },
+      (error) => {
+        setBanner({ type: 'error', text: error.message || 'Unable to capture GPS. Check device location permission and try again.' });
+        setCapturingActualLocation(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
 
   const completedFlags = useMemo(() => {
     const inspDate = initContext?.inspection_date;
@@ -209,9 +241,18 @@ export default function NewInspection() {
             setAssignmentContext(ctx.assignment);
             setForm((prev) => ({
               ...prev,
+              assignment_id: ctx.assignment.assignment_id,
               road_id: ctx.assignment.road_id || '',
               road_name: ctx.assignment.road_name || '',
-              road_location: ctx.assignment.location || ''
+              road_location: ctx.assignment.location || '',
+              road_segment_id: ctx.assignment.road_segment_id || '',
+              latitude: ctx.assignment.latitude ?? null,
+              longitude: ctx.assignment.longitude ?? null,
+              location_match_status: ctx.assignment.location_match_status || '',
+              location_source: ctx.assignment.location_source || '',
+              admin_region_id: ctx.assignment.admin_region_id || '',
+              admin_region_name: ctx.assignment.admin_region_name || '',
+              match_distance_m: ctx.assignment.match_distance_m ?? null
             }));
           } else {
             setAssignmentContext(null);
@@ -776,7 +817,9 @@ export default function NewInspection() {
                     Scheduled Assignment: {assignmentContext.assignment_id}
                   </span>
                   <strong>
-                    {assignmentContext.road_id} &mdash; {assignmentContext.road_name}
+                    {assignmentContext.road_id
+                      ? `${assignmentContext.road_id} — ${assignmentContext.road_name}`
+                      : `Manual pin — ${assignmentContext.location_match_status || 'unmatched'}`}
                   </strong>
                   <span>{assignmentContext.location}</span>
                 </div>
@@ -898,9 +941,30 @@ export default function NewInspection() {
                       </div>
                     )}
 
+                    <div className="srams-insp-span-2 srams-inspection-map-location">
+                      {assignmentContext ? (
+                        <button type="button" className="btn btn-outline btn-sm" disabled={!form.road_segment_id} onClick={() => setShowLocationPicker(true)}>
+                          Open Assigned Location on Map
+                        </button>
+                      ) : (
+                        <button type="button" className="btn btn-teal btn-sm" onClick={() => setShowLocationPicker(true)}>
+                          Select Location on Map
+                        </button>
+                      )}
+                      {form.latitude != null && <span>{form.location_match_status === 'unmatched' ? 'Assigned target: manual pin — no verified road match' : `Assigned target: ${form.road_segment_id || 'road location'}`} · {form.latitude.toFixed(6)}, {form.longitude?.toFixed?.(6)} · {form.admin_region_name || 'Region unavailable'}</span>}
+                      <div className="srams-actual-location-capture">
+                        <strong>Actual inspection location</strong>
+                        <span>{form.actual_latitude != null ? `${form.actual_latitude.toFixed(6)}, ${form.actual_longitude.toFixed(6)} · accuracy ±${Math.round(form.actual_gps_accuracy_m || 0)} m` : 'Not captured'}</span>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={captureActualLocation} disabled={capturingActualLocation || Boolean(assignmentContext?.status === 'SUBMITTED')}>
+                          {capturingActualLocation ? 'Capturing GPS…' : 'Capture Actual GPS'}
+                        </button>
+                        <small>Saved separately from the assigned target; low-accuracy readings are flagged for review.</small>
+                      </div>
+                    </div>
+
                     <div className="form-field">
                       <label htmlFor="insp-road-id">
-                        Road ID <span className="req-star">*</span>
+                        Road ID {form.location_match_status !== 'unmatched' && <span className="req-star">*</span>}
                       </label>
                       <input
                         id="insp-road-id"
@@ -1582,6 +1646,30 @@ export default function NewInspection() {
           </div>
         </div>
       )}
+      <InspectionLocationPicker
+        open={showLocationPicker}
+        readOnly={Boolean(assignmentContext)}
+        initialSelection={assignmentContext ? assignmentContext : form}
+        onClose={() => setShowLocationPicker(false)}
+        onConfirm={(selected) => {
+          setForm((prev) => ({
+            ...prev,
+            road_id: selected.road_id,
+            road_name: selected.road_name,
+            road_location: selected.location,
+            road_segment_id: selected.road_segment_id,
+            latitude: selected.latitude,
+            longitude: selected.longitude,
+            location_match_status: selected.location_match_status,
+            location_source: selected.location_source,
+            admin_region_id: selected.admin_region_id,
+            admin_region_name: selected.admin_region_name,
+            match_distance_m: selected.match_distance_m,
+          }));
+          setIsDirty(true);
+          setShowLocationPicker(false);
+        }}
+      />
 
       {/* Unsaved changes confirmation modal */}
       {pendingNavTarget && (

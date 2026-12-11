@@ -107,7 +107,13 @@ class SramsGisSdkTest {
                 if (url.endsWith("/reports")) {
                     return HttpResponseData(
                         201,
-                        """{"success":true,"data":{"report_id":"rep-1","segment_id":"seg-9","matching_status":"matched","match_distance_m":2.1,"issue_type":"pothole","duplicate_group_id":"dup-1","duplicate_of_report_id":null,"privacy_status":"redacted","faces_detected":1,"plates_detected":1,"processed_image_storage_key":"redacted_previews/rep-1.jpg"}}"""
+                        """{"success":true,"data":{"report_id":"rep-1","segment_id":"seg-9","matching_status":"matched","match_distance_m":2.1,"issue_type":"pothole","duplicate_group_id":"dup-1","duplicate_of_report_id":null,"privacy_status":"redacted","faces_detected":1,"plates_detected":1,"processed_image_storage_key":"redacted_previews/rep-1.jpg","ai_status":"completed","ai_detections":[{"detection_id":"det-1","damage_type":"pothole","severity":"severe","confidence":0.88,"model_version":"yolov8s-rdd2022"}]}}"""
+                    )
+                }
+                if (url.endsWith("/reports/rep-1")) {
+                    return HttpResponseData(
+                        200,
+                        """{"success":true,"data":{"report_id":"rep-1","segment_id":"seg-9","latitude":18.5204,"longitude":73.8567,"location_accuracy_m":6.0,"issue_type":"pothole","description":"Deep pothole","matching_status":"matched","processing_status":"ai_processed","privacy_status":"redacted","faces_detected":1,"plates_detected":1,"processed_image_storage_key":"redacted_previews/rep-1.jpg","submitted_at":"2026-12-10T10:00:00","ai_detections":[{"detection_id":"det-1","damage_type":"pothole","severity":"severe","confidence":0.88,"model_version":"yolov8s-rdd2022"}]}}"""
                     )
                 }
                 if (url.endsWith("/api/engineers/logout")) {
@@ -150,6 +156,9 @@ class SramsGisSdkTest {
         assertEquals("pothole", repRes.issueType)
         assertEquals(1, repRes.facesDetected)
         assertEquals("redacted", repRes.privacyStatus)
+        assertEquals("completed", repRes.aiStatus)
+        assertEquals(1, repRes.aiDetections.size)
+        assertEquals("pothole", repRes.aiDetections.first().damageType)
 
         assertFailsWith<SramsGisApiException> {
             client.submitCitizenReport(
@@ -163,6 +172,13 @@ class SramsGisSdkTest {
             client.fetchNationalOverview()
         }
         assertTrue(unauthorizedTriggered)
+
+        val fetchedReport = client.fetchCitizenReport("rep-1")
+        assertEquals("rep-1", fetchedReport.reportId)
+        assertEquals("matched", fetchedReport.matchingStatus)
+        assertEquals("ai_processed", fetchedReport.processingStatus)
+        assertEquals("redacted", fetchedReport.privacyStatus)
+        assertEquals(1, fetchedReport.aiDetections.size)
 
         client.logoutSession(AuthRoleType.CIVIL_ENGINEER)
         assertTrue(calls.any { it.contains("/api/engineers/logout") })

@@ -17,11 +17,12 @@ import uuid
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Tuple
 
-from sqlalchemy import or_, select
+from sqlalchemy import inspect as sa_inspect, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from ..database import Database
+from ..gis.inspection_location import validate_inspection_location
 from ..models import (
     ASSIGNMENT_STATUS_COMPLETED,
     ASSIGNMENT_STATUS_PENDING,
@@ -91,6 +92,11 @@ class AssignmentUnavailableError(AssignmentError):
     status = 503
     code = "SERVICE_UNAVAILABLE"
     message = "Unable to complete the assignment request right now. Please try again."
+
+
+class AssignmentSchemaCompatibilityError(AssignmentUnavailableError):
+    code = "SCHEMA_COMPATIBILITY_REQUIRED"
+    message = "Inspection location schema is not ready. Contact the system administrator."
 
 
 def compute_deadline_status(
@@ -207,6 +213,14 @@ class AssignmentService:
             "normalized_road_id": row.normalized_road_id,
             "road_name": row.road_name,
             "location": row.location,
+            "road_segment_id": row.road_segment_id,
+            "latitude": row.latitude,
+            "longitude": row.longitude,
+            "location_match_status": row.location_match_status,
+            "location_source": row.location_source,
+            "admin_region_id": row.admin_region_id,
+            "admin_region_name": row.admin_region_name,
+            "match_distance_m": row.match_distance_m,
             "assigned_engineer_id": row.assigned_engineer_id,
             "assigned_engineer_name": engineer_name,
             "created_by_admin_id": row.created_by_admin_id,
@@ -358,10 +372,22 @@ class AssignmentService:
                     if dept is None:
                         raise AssignmentUnauthorizedError()
 
+                    has_location = clean.get("latitude") is not None or clean.get("longitude") is not None
+                    if has_location:
+                        self._require_location_schema(session)
+                        try:
+                            clean.update(validate_inspection_location(session, dept, clean))
+                        except ValueError as exc:
+                            raise AssignmentValidationError(
+                                str(exc), fields={"road_segment_id": str(exc)}
+                            ) from exc
+
                     eng = self._resolve_department_engineer(
                         session, department_id, str(clean["assigned_engineer_id"])
                     )
-                    self._assert_no_duplicate_active_road(session, str(clean["normalized_road_id"]))
+                    road_key = clean.get("normalized_road_id")
+                    if road_key:
+                        self._assert_no_duplicate_active_road(session, str(road_key))
 
                     assignment_id = ""
                     for _ in range(MAX_ID_COLLISION_SKIPS):
@@ -381,15 +407,23 @@ class AssignmentService:
                     record = InspectionAssignment(
                         assignment_id=assignment_id,
                         department_id=department_id,
-                        road_id=str(clean["road_id"]),
-                        normalized_road_id=str(clean["normalized_road_id"]),
+                        road_id=clean.get("road_id"),
+                        normalized_road_id=clean.get("normalized_road_id"),
                         road_name=str(clean["road_name"]),
                         location=str(clean["location"]),
+                        road_segment_id=clean.get("road_segment_id"),
+                        latitude=clean.get("latitude"),
+                        longitude=clean.get("longitude"),
+                        location_match_status=clean.get("location_match_status"),
+                        location_source=clean.get("location_source"),
+                        admin_region_id=clean.get("admin_region_id"),
+                        admin_region_name=clean.get("admin_region_name"),
+                        match_distance_m=clean.get("match_distance_m"),
                         assigned_engineer_id=eng.engineer_id,
                         created_by_admin_id=admin_id,
                         deadline=clean["deadline"],
                         status=ASSIGNMENT_STATUS_PENDING,
-                        active_road_key=str(clean["normalized_road_id"]),
+                        active_road_key=str(road_key) if road_key else None,
                         created_at=now_naive,
                         updated_at=now_naive,
                     )
@@ -405,7 +439,16 @@ class AssignmentService:
                         summary=f"Scheduled inspection {assignment_id} assigned to {eng.full_name} ({eng.engineer_id}).",
                         old_values=None,
                         new_values={
+                            "manual_pin_confirmed": record.location_match_status == "unmatched",
+                            "location_match_status": record.location_match_status,
+                            "location_source": record.location_source,
                             "road_id": record.road_id,
+                            "road_segment_id": record.road_segment_id,
+                            "latitude": record.latitude,
+                            "longitude": record.longitude,
+                            "admin_region_id": record.admin_region_id,
+                            "admin_region_name": record.admin_region_name,
+                            "match_distance_m": record.match_distance_m,
                             "road_name": record.road_name,
                             "location": record.location,
                             "assigned_engineer_id": eng.engineer_id,
@@ -424,7 +467,8 @@ class AssignmentService:
                         notification_type="ASSIGNMENT_CREATED",
                         title="New Inspection Assigned",
                         message=(
-                            f"A road inspection has been assigned to you. Road ID: {record.road_id} "
+                            f"An inspection has been assigned to you. "
+                            f"{f'Road ID: {record.road_id} ' if record.road_id else 'Location: manual pin (unmatched) ' }"
                             f"({record.road_name}). Deadline: {_format_display_deadline(record.deadline)}."
                         ),
                         action_url=f"/engineer/inspections?assignment={assignment_id}",
@@ -549,6 +593,21 @@ class AssignmentService:
             logger.exception("Failed to list department assignments (dept=%s)", department_id)
             raise AssignmentUnavailableError() from exc
 
+    @staticmethod
+    def _require_location_schema(session) -> None:
+        """Fail closed when map-location fields/nullability are not present in this DB."""
+        try:
+            inspector = sa_inspect(session.get_bind())
+            columns = {col["name"]: col for col in inspector.get_columns("inspection_assignments")}
+        except Exception as exc:
+            raise AssignmentSchemaCompatibilityError() from exc
+        required = {
+            "road_segment_id", "latitude", "longitude", "location_match_status",
+            "location_source", "admin_region_id", "admin_region_name", "match_distance_m",
+        }
+        if not required.issubset(columns) or columns.get("road_id", {}).get("nullable") is not True:
+            raise AssignmentSchemaCompatibilityError()
+
     def _load_assignment_detail(
         self,
         session,
@@ -655,18 +714,38 @@ class AssignmentService:
         new_values: Dict[str, object] = {}
 
         if "road_id" in clean and clean["road_id"] != asgn.road_id:
-            if not is_completed:
+            next_road_key = clean.get("normalized_road_id")
+            if not is_completed and next_road_key:
                 self._assert_no_duplicate_active_road(
                     session,
-                    str(clean["normalized_road_id"]),
+                    str(next_road_key),
                     exclude_assignment_id=asgn.assignment_id,
                 )
             old_values["road_id"] = asgn.road_id
             new_values["road_id"] = clean["road_id"]
-            asgn.road_id = str(clean["road_id"])
-            asgn.normalized_road_id = str(clean["normalized_road_id"])
+            asgn.road_id = str(clean["road_id"]) if clean["road_id"] else None
+            asgn.normalized_road_id = str(next_road_key) if next_road_key else None
             if not is_completed:
-                asgn.active_road_key = str(clean["normalized_road_id"])
+                asgn.active_road_key = str(next_road_key) if next_road_key else None
+
+        location_fields = (
+            "road_segment_id", "latitude", "longitude", "location_match_status",
+            "location_source", "admin_region_id", "admin_region_name", "match_distance_m",
+        )
+        if any(field in clean for field in location_fields):
+            if actor_type != "ADMIN" or not str(clean.get("correction_reason") or "").strip():
+                raise AssignmentValidationError(
+                    "An administrator correction reason is required to change the assigned location.",
+                    fields={"correction_reason": "Provide a reason for changing the assigned location."},
+                )
+            for field in location_fields:
+                old_value = getattr(asgn, field)
+                if field in clean and clean[field] != old_value:
+                    old_values[field] = old_value
+                    new_values[field] = clean[field]
+                    setattr(asgn, field, clean[field])
+            new_values["correction_reason"] = clean.get("correction_reason")
+            new_values["manual_pin_confirmed"] = clean.get("location_match_status") == "unmatched"
 
         if "road_name" in clean and clean["road_name"] != asgn.road_name:
             old_values["road_name"] = asgn.road_name
@@ -737,7 +816,11 @@ class AssignmentService:
             summary = f"Administrative correction recorded: {clean.get('correction_reason')}"
         else:
             action_type = "UPDATED"
-            summary = "Assignment details updated."
+            summary = (
+                f"Administrator corrected assigned location: {clean.get('correction_reason')}"
+                if any(field in old_values for field in location_fields)
+                else "Assignment details updated."
+            )
 
         self._record_history(
             asgn,
@@ -849,6 +932,22 @@ class AssignmentService:
                 asgn, dept_name = row
                 if asgn.department_id != department_id:
                     raise AssignmentForbiddenError()
+
+                location_fields = {
+                    "road_segment_id", "latitude", "longitude", "location_match_status",
+                    "location_source", "admin_region_id", "admin_region_name", "match_distance_m",
+                }
+                if location_fields.intersection(payload):
+                    required_location_fields = {"latitude", "longitude", "location_match_status", "location_source", "road_id"}
+                    if not required_location_fields.issubset(payload):
+                        raise AssignmentValidationError(
+                            "A location correction must include the complete target location state."
+                        )
+                    self._require_location_schema(session)
+                    try:
+                        clean.update(validate_inspection_location(session, session.get(Department, department_id), clean))
+                    except ValueError as exc:
+                        raise AssignmentValidationError(str(exc), fields={"location": str(exc)}) from exc
 
                 return self._apply_assignment_update(
                     session,

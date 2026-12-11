@@ -5,6 +5,7 @@ import DashboardSidebar from '../../components/admin/dashboard/DashboardSidebar.
 import DashboardHeader from '../../components/admin/dashboard/DashboardHeader.jsx';
 import SearchableSelect from '../../components/admin/SearchableSelect.jsx';
 import { AdminUiIcon } from '../../components/Icons.jsx';
+import InspectionLocationPicker from '../../components/inspections/InspectionLocationPicker.jsx';
 import { fetchDepartmentEngineers } from '../../services/engineerService.js';
 import { createAdminAssignment, lookupRoadById } from '../../services/assignmentService.js';
 import '../../styles/adminDashboard.css';
@@ -38,6 +39,8 @@ export default function AdminScheduleInspection() {
   const [loadingEngineers, setLoadingEngineers] = useState(true);
 
   const [form, setForm] = useState(INITIAL_SCHEDULE_FORM);
+  const [locationSelection, setLocationSelection] = useState(null);
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [formErrors, setFormErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [isScheduling, setIsScheduling] = useState(false);
@@ -95,6 +98,9 @@ export default function AdminScheduleInspection() {
 
   const handleFieldChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+    if (field === 'roadId' && locationSelection && value.trim() !== (locationSelection.road_id || '')) {
+      setLocationSelection(null);
+    }
     setFormErrors((prev) => {
       if (!prev[field]) return prev;
       const next = { ...prev };
@@ -127,17 +133,18 @@ export default function AdminScheduleInspection() {
 
   const validateScheduleForm = () => {
     const errs = {};
+    const manualPin = locationSelection?.location_match_status === 'unmatched' && locationSelection?.manual_pin_confirmed === true;
     const roadId = form.roadId.trim();
-    if (!roadId) {
+    if (!roadId && !manualPin) {
       errs.roadId = 'Road ID is required.';
-    } else if (!/^[A-Za-z0-9][A-Za-z0-9\-_/\s]{0,63}$/.test(roadId)) {
+    } else if (roadId && !/^[A-Za-z0-9][A-Za-z0-9\-_/\s]{0,63}$/.test(roadId)) {
       errs.roadId = 'Enter a valid alphanumeric Road ID.';
     }
 
     const roadName = form.roadName.trim();
-    if (!roadName) {
+    if (!roadName && !manualPin) {
       errs.roadName = 'Road Name is required.';
-    } else if (roadName.length < 2 || roadName.length > 150) {
+    } else if (roadName && (roadName.length < 2 || roadName.length > 150)) {
       errs.roadName = 'Road Name must be between 2 and 150 characters.';
     }
 
@@ -179,9 +186,12 @@ export default function AdminScheduleInspection() {
     setFormErrors({});
     try {
       const res = await createAdminAssignment({
-        road_id: form.roadId.trim(),
-        road_name: form.roadName.trim(),
-        location: form.location.trim(),
+        road_id: locationSelection?.location_match_status === 'unmatched' ? null : form.roadId.trim(),
+        road_name: locationSelection?.location_match_status === 'unmatched' ? 'Unmatched manual pin' : form.roadName.trim(),
+        location: locationSelection?.location_match_status === 'unmatched'
+          ? `Manual pin ${locationSelection.latitude.toFixed(6)}, ${locationSelection.longitude.toFixed(6)}`
+          : form.location.trim(),
+        ...(locationSelection || {}),
         assigned_engineer_id: form.assignedEngineerId,
         deadline: form.deadline
       });
@@ -314,6 +324,9 @@ export default function AdminScheduleInspection() {
                   >
                     {lookupState.loading ? 'Checking...' : 'Lookup Location'}
                   </button>
+                  <button type="button" className="btn btn-teal btn-sm srams-asgn-map-btn" onClick={() => setShowLocationPicker(true)} aria-label="Choose inspection location on map" title="Choose inspection location on map" data-testid="pick-inspection-location-btn">
+                    <AdminUiIcon name="map" size={16} /> Map
+                  </button>
                 </div>
                 {formErrors.roadId && <span className="field-error">{formErrors.roadId}</span>}
               </div>
@@ -349,6 +362,7 @@ export default function AdminScheduleInspection() {
                   aria-invalid={Boolean(formErrors.location)}
                   data-testid="schedule-location-input"
                 />
+                {locationSelection && <span className="srams-asgn-lookup-hint">{locationSelection.location_match_status === 'unmatched' ? 'Manual pin — no verified road match' : `Matched road ${locationSelection.road_id}`} · {locationSelection.latitude.toFixed(6)}, {locationSelection.longitude.toFixed(6)}</span>}
                 {lookupState.message && (
                   <span className="srams-asgn-lookup-hint" data-testid="road-lookup-feedback">
                     {lookupState.message}
@@ -419,6 +433,21 @@ export default function AdminScheduleInspection() {
           </section>
         </main>
       </div>
+      <InspectionLocationPicker
+        open={showLocationPicker}
+        initialSelection={locationSelection}
+        onClose={() => setShowLocationPicker(false)}
+        onConfirm={(selected) => {
+          setLocationSelection(selected);
+          setForm((prev) => ({
+            ...prev,
+            roadId: selected.road_id || '',
+            roadName: selected.road_id ? (selected.road_name || '') : 'Unmatched manual pin',
+            location: selected.location,
+          }));
+          setShowLocationPicker(false);
+        }}
+      />
     </div>
   );
 }

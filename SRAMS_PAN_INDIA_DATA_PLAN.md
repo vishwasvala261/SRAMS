@@ -7,5 +7,5 @@
 - **Coverage Audit:** `audit.py`.
 
 ## 2. Live Database Safeguards
-- Existing Pune dataset and `D:\SRAMS_MYSQL_DATA` tablespaces are preserved.
+- Existing Pune dataset and `<configured-external-tablespace>` tablespaces are preserved.
 - Bulk nationwide import is **not** executed without explicit approval.

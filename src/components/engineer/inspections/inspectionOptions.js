@@ -149,9 +149,23 @@ export function getPriorityMeta(value) {
 
 export function createEmptyInspectionForm() {
   return {
+    assignment_id: '',
     road_id: '',
     road_name: '',
     road_location: '',
+    road_segment_id: '',
+    latitude: null,
+    longitude: null,
+    location_match_status: '',
+    location_source: '',
+    admin_region_id: '',
+    admin_region_name: '',
+    match_distance_m: null,
+    actual_latitude: null,
+    actual_longitude: null,
+    actual_gps_accuracy_m: null,
+    actual_location_captured_at: '',
+    actual_location_source: '',
     additional_location_details: '',
     is_damage_present: null,
     damage_types: [],
@@ -174,9 +188,23 @@ export function createEmptyInspectionForm() {
 export function mapInspectionRecordToForm(record) {
   if (!record) return createEmptyInspectionForm();
   return {
+    assignment_id: record.assignment_id || '',
     road_id: record.road_id || '',
     road_name: record.road_name || '',
     road_location: record.road_location || '',
+    road_segment_id: record.road_segment_id || '',
+    latitude: record.latitude ?? null,
+    longitude: record.longitude ?? null,
+    location_match_status: record.location_match_status || '',
+    location_source: record.location_source || '',
+    admin_region_id: record.admin_region_id || '',
+    admin_region_name: record.admin_region_name || '',
+    match_distance_m: record.match_distance_m ?? null,
+    actual_latitude: record.actual_latitude ?? null,
+    actual_longitude: record.actual_longitude ?? null,
+    actual_gps_accuracy_m: record.actual_gps_accuracy_m ?? null,
+    actual_location_captured_at: record.actual_location_captured_at || '',
+    actual_location_source: record.actual_location_source || '',
     additional_location_details: record.additional_location_details || '',
     is_damage_present:
       typeof record.is_damage_present === 'boolean' ? record.is_damage_present : null,
@@ -202,7 +230,8 @@ export function validateInspectionStep(stepId, form, photoCount, inspectionDate)
 
   if (stepId === 'B') {
     const roadId = (form.road_id || '').trim();
-    if (!roadId) {
+    const assignedManualPin = Boolean(form.assignment_id) && form.location_match_status === 'unmatched';
+    if (!roadId && !assignedManualPin) {
       errors.road_id = 'Road ID is required.';
     } else if (!/^[A-Za-z0-9][A-Za-z0-9\-_/\s]{0,63}$/.test(roadId)) {
       errors.road_id = 'Enter a valid alphanumeric Road ID.';

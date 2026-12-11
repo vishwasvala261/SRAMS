@@ -19,11 +19,13 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from PIL import Image, UnidentifiedImageError
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from ..database import Database
+from ..gis.geometry_utils import haversine_distance_m
+from ..gis.inspection_location import validate_inspection_location
 from ..models import (
     ASSIGNMENT_STATUS_COMPLETED,
     ASSIGNMENT_STATUS_PENDING,
@@ -275,6 +277,21 @@ class InspectionService:
             "road_id": record.road_id or "",
             "road_name": record.road_name or "",
             "road_location": record.road_location or "",
+            "road_segment_id": record.road_segment_id,
+            "latitude": record.latitude,
+            "longitude": record.longitude,
+            "location_match_status": record.location_match_status,
+            "location_source": record.location_source,
+            "admin_region_id": record.admin_region_id,
+            "admin_region_name": record.admin_region_name,
+            "match_distance_m": record.match_distance_m,
+            "actual_latitude": record.actual_latitude,
+            "actual_longitude": record.actual_longitude,
+            "actual_gps_accuracy_m": record.actual_gps_accuracy_m,
+            "actual_location_captured_at": self._format_ist_iso(record.actual_location_captured_at),
+            "actual_location_source": record.actual_location_source,
+            "assigned_actual_distance_m": record.assigned_actual_distance_m,
+            "actual_location_review_status": record.actual_location_review_status or "UNVERIFIED",
             "additional_location_details": record.additional_location_details or "",
             "is_damage_present": record.is_damage_present,
             "damage_types": [d.damage_type for d in record.damage_types],
@@ -338,10 +355,54 @@ class InspectionService:
         }
 
     def _apply_validated_fields(self, session, record: Inspection, clean: Dict[str, object]) -> None:
+        if clean.get("road_segment_id"):
+            department = session.get(Department, record.department_id)
+            if department is None:
+                raise InspectionValidationError("Inspection department could not be verified.")
+            try:
+                clean.update(validate_inspection_location(session, department, clean))
+            except ValueError as exc:
+                raise InspectionValidationError(
+                    str(exc), fields={"road_segment_id": str(exc)}
+                ) from exc
         record.road_id = clean["road_id"]
         record.road_name = clean["road_name"]
         record.road_location = clean["road_location"]
         record.additional_location_details = clean["additional_location_details"]
+        for field in (
+            "road_segment_id", "latitude", "longitude", "location_match_status",
+            "location_source", "admin_region_id", "admin_region_name", "match_distance_m",
+        ):
+            if field in clean:
+                setattr(record, field, clean[field])
+
+        actual_fields = (
+            "actual_latitude", "actual_longitude", "actual_gps_accuracy_m",
+            "actual_location_captured_at", "actual_location_source",
+        )
+        if any(field in clean for field in actual_fields):
+            for field in actual_fields:
+                if field in clean:
+                    setattr(record, field, clean[field])
+            if record.actual_latitude is None or record.actual_longitude is None:
+                record.assigned_actual_distance_m = None
+                record.actual_location_review_status = "UNVERIFIED"
+            else:
+                record.assigned_actual_distance_m = (
+                    round(haversine_distance_m(record.longitude, record.latitude,
+                                               record.actual_longitude, record.actual_latitude), 2)
+                    if record.latitude is not None and record.longitude is not None else None
+                )
+                accuracy_limit = float(os.environ.get("GIS_GPS_MAX_ACCURACY_M", "50"))
+                discrepancy_limit = float(os.environ.get("SRAMS_LOCATION_DISCREPANCY_REVIEW_M", "100"))
+                if record.actual_gps_accuracy_m is None or record.actual_gps_accuracy_m > accuracy_limit:
+                    record.actual_location_review_status = "LOW_ACCURACY"
+                elif record.assigned_actual_distance_m is None:
+                    record.actual_location_review_status = "UNVERIFIED"
+                elif record.assigned_actual_distance_m > discrepancy_limit:
+                    record.actual_location_review_status = "REVIEW_REQUIRED"
+                else:
+                    record.actual_location_review_status = "WITHIN_THRESHOLD"
 
         record.is_damage_present = clean["is_damage_present"]
         record.damage_severity = clean["damage_severity"]
@@ -404,6 +465,14 @@ class InspectionService:
             "road_id": asgn.road_id,
             "road_name": asgn.road_name,
             "location": asgn.location,
+            "road_segment_id": asgn.road_segment_id,
+            "latitude": asgn.latitude,
+            "longitude": asgn.longitude,
+            "location_match_status": asgn.location_match_status,
+            "location_source": asgn.location_source,
+            "admin_region_id": asgn.admin_region_id,
+            "admin_region_name": asgn.admin_region_name,
+            "match_distance_m": asgn.match_distance_m,
             "deadline": deadline_aware.isoformat(),
             "deadline_display": deadline_aware.strftime("%d %b %Y, %I:%M %p"),
             "status": asgn.status,
@@ -609,6 +678,17 @@ class InspectionService:
                             effective_payload["road_id"] = asgn.road_id
                             effective_payload["road_name"] = asgn.road_name
                             effective_payload["road_location"] = asgn.location
+                            effective_payload.update({
+                                "road_segment_id": asgn.road_segment_id,
+                                "latitude": asgn.latitude,
+                                "longitude": asgn.longitude,
+                                "location_match_status": asgn.location_match_status,
+                                "location_source": asgn.location_source,
+                                "admin_region_id": asgn.admin_region_id,
+                                "admin_region_name": asgn.admin_region_name,
+                                "match_distance_m": asgn.match_distance_m,
+                                "manual_pin_confirmed": asgn.location_match_status == "unmatched",
+                            })
 
                         clean, errors = validate_inspection_payload(
                             effective_payload, record.initiated_at.date(), strict=False
@@ -658,6 +738,17 @@ class InspectionService:
                         effective_payload["road_id"] = asgn.road_id
                         effective_payload["road_name"] = asgn.road_name
                         effective_payload["road_location"] = asgn.location
+                        effective_payload.update({
+                            "road_segment_id": asgn.road_segment_id,
+                            "latitude": asgn.latitude,
+                            "longitude": asgn.longitude,
+                            "location_match_status": asgn.location_match_status,
+                            "location_source": asgn.location_source,
+                            "admin_region_id": asgn.admin_region_id,
+                            "admin_region_name": asgn.admin_region_name,
+                            "match_distance_m": asgn.match_distance_m,
+                            "manual_pin_confirmed": asgn.location_match_status == "unmatched",
+                        })
 
                     clean, errors = validate_inspection_payload(
                         effective_payload, now_ist.date(), strict=False
@@ -688,6 +779,14 @@ class InspectionService:
                         initiated_at=now_naive,
                         created_at=now_naive,
                         updated_at=now_naive,
+                        road_segment_id=clean.get("road_segment_id"),
+                        latitude=clean.get("latitude"),
+                        longitude=clean.get("longitude"),
+                        location_match_status=clean.get("location_match_status"),
+                        location_source=clean.get("location_source"),
+                        admin_region_id=clean.get("admin_region_id"),
+                        admin_region_name=clean.get("admin_region_name"),
+                        match_distance_m=clean.get("match_distance_m"),
                     )
                     session.add(record)
                     session.flush()
@@ -919,6 +1018,160 @@ class InspectionService:
                 raise InspectionNotFoundError("Photograph file is unavailable.")
             return disk_path, photo.mime_type, photo.original_filename
 
+    @staticmethod
+    def _compute_inspection_priority(record: Inspection) -> str:
+        """Deterministic inspection priority classification from verified damage & safety factors."""
+        if not record.is_damage_present and (record.safety_condition or "") != "Unsafe":
+            return "Low"
+        sev = (record.damage_severity or "").strip()
+        is_unsafe = (record.safety_condition or "").strip() == "Unsafe"
+        hazard_count = len(record.safety_hazards or [])
+        if sev == "Critical" or (sev == "Severe" and is_unsafe) or hazard_count >= 3:
+            return "Immediate"
+        if sev == "Severe" or is_unsafe or (sev == "Moderate" and hazard_count >= 1):
+            return "High"
+        if sev == "Moderate" or record.is_damage_present:
+            return "Moderate"
+        return "Low"
+
+    @staticmethod
+    def _sync_inspection_to_gis(
+        session,
+        record: Inspection,
+        department_id: str,
+        engineer_id: str,
+        now_naive: datetime,
+    ) -> None:
+        """Synchronize submitted portal inspections with GIS RoadSegment, MaintenanceAction & RoadAssessment."""
+        raw_road = (record.road_id or "").strip()
+        if not raw_road:
+            return
+        bind_insp = sa_inspect(session.get_bind())
+        if not (
+            bind_insp.has_table("road_segments")
+            and bind_insp.has_table("road_assessments")
+            and bind_insp.has_table("road_maintenance_actions")
+        ):
+            return
+
+        from ..models.auth_roles import RoadMaintenanceAction
+        from ..models.gis import RoadAssessment, RoadSegment, RoadWayMetadata
+        from ..gis.constants import ROAD_IMPORTANCE_WEIGHTS
+        from ..gis.mvt_service import invalidate_mvt_tile_cache
+        from ..gis.national_overview import invalidate_activation_cache
+        from ..gis.search_service import invalidate_search_cache
+        from .auth_service import resolve_department_gis_scope
+
+        dept = session.execute(
+            select(Department).where(Department.department_id == department_id)
+        ).scalar_one_or_none()
+        allowed_ids: List[str] = []
+        if dept is not None:
+            scope = resolve_department_gis_scope(session, dept)
+            allowed_ids = [str(r) for r in (scope.get("authorized_region_ids") or []) if r]
+
+        stmt = (
+            select(RoadSegment)
+            .outerjoin(RoadWayMetadata, RoadSegment.primary_osm_way_id == RoadWayMetadata.osm_way_id)
+            .where(
+                RoadSegment.active.is_(True),
+                or_(
+                    RoadSegment.segment_id == raw_road,
+                    RoadSegment.segment_key == raw_road.lower(),
+                    RoadSegment.road_ref == raw_road,
+                    RoadSegment.road_name == raw_road,
+                    RoadWayMetadata.raw_ref == raw_road,
+                ),
+            )
+        )
+        if allowed_ids:
+            stmt = stmt.where(
+                or_(
+                    RoadSegment.country_region_id.in_(allowed_ids),
+                    RoadSegment.state_region_id.in_(allowed_ids),
+                    RoadSegment.district_region_id.in_(allowed_ids),
+                    RoadSegment.subdistrict_region_id.in_(allowed_ids),
+                    RoadSegment.municipality_region_id.in_(allowed_ids),
+                )
+            )
+        seg = session.execute(stmt.limit(1)).scalar_one_or_none()
+        if seg is None:
+            return
+
+        record.calculated_priority = InspectionService._compute_inspection_priority(record)
+
+        sev = (record.damage_severity or "").strip()
+        is_unsafe = (record.safety_condition or "").strip() == "Unsafe"
+        if not record.is_damage_present and not is_unsafe:
+            new_cond = "green"
+        elif sev in {"Critical", "Severe"} or is_unsafe:
+            new_cond = "red"
+        else:
+            new_cond = "yellow"
+
+        prio_map = {"Immediate": "critical", "High": "high", "Moderate": "medium", "Low": "low"}
+        raw_prio = (record.recommended_priority or record.calculated_priority or "Moderate").strip()
+        new_prio = prio_map.get(raw_prio, "medium")
+
+        cond_weight = {"red": 1.0, "yellow": 0.6, "green": 0.15}[new_cond]
+        importance = ROAD_IMPORTANCE_WEIGHTS.get(seg.highway, 0.35)
+        prio_score = round((cond_weight * 60.0) + (importance * 25.0) + min(int(seg.report_count or 0) * 2.0, 15.0), 2)
+
+        prev_cond, prev_prio = seg.condition, seg.maintenance_priority
+        seg.condition = new_cond
+        seg.assessment_status = "verified"
+        seg.maintenance_priority = new_prio
+        seg.maintenance_priority_score = prio_score
+        seg.last_assessed_at = now_naive
+
+        action_note = " | ".join(
+            part
+            for part in (
+                f"Inspection {record.inspection_id}",
+                record.proposed_maintenance_action,
+                record.damage_remarks,
+            )
+            if part
+        )[:2000]
+        session.add(
+            RoadMaintenanceAction(
+                segment_id=seg.segment_id,
+                actor_role="civil_engineer",
+                actor_id=engineer_id,
+                department_id=department_id,
+                assigned_engineer_code=engineer_id,
+                scheduled_date=(
+                    record.proposed_maintenance_deadline.isoformat()
+                    if record.proposed_maintenance_deadline
+                    else None
+                ),
+                previous_condition=prev_cond,
+                new_condition=new_cond,
+                previous_priority=prev_prio,
+                new_priority=new_prio,
+                work_status="scheduled" if record.proposed_maintenance_deadline else "reported",
+                inspection_notes=action_note or None,
+                evidence_privacy_status="no_image",
+                created_at=now_naive,
+            )
+        )
+        session.add(
+            RoadAssessment(
+                segment_id=seg.segment_id,
+                condition=new_cond,
+                assessment_status="verified",
+                evidence_count=max(1, int(seg.report_count or 0)),
+                unique_damage_count=len(record.damage_types or []) or (1 if record.is_damage_present else 0),
+                priority_score=prio_score,
+                maintenance_priority=new_prio,
+                algorithm_version="engineer_inspection_v1",
+                assessed_at=now_naive,
+            )
+        )
+        invalidate_mvt_tile_cache()
+        invalidate_activation_cache()
+        invalidate_search_cache()
+
     def submit_inspection(
         self,
         auth_engineer: Dict[str, object],
@@ -986,9 +1239,23 @@ class InspectionService:
                     data_to_validate["road_id"] = asgn.road_id
                     data_to_validate["road_name"] = asgn.road_name
                     data_to_validate["road_location"] = asgn.location
+                    data_to_validate.update({
+                        "road_segment_id": asgn.road_segment_id,
+                        "latitude": asgn.latitude,
+                        "longitude": asgn.longitude,
+                        "location_match_status": asgn.location_match_status,
+                        "location_source": asgn.location_source,
+                        "admin_region_id": asgn.admin_region_id,
+                        "admin_region_name": asgn.admin_region_name,
+                        "match_distance_m": asgn.match_distance_m,
+                        "manual_pin_confirmed": asgn.location_match_status == "unmatched",
+                    })
 
                 clean, errors = validate_inspection_payload(
-                    data_to_validate, record.initiated_at.date(), strict=True
+                    data_to_validate,
+                    record.initiated_at.date(),
+                    strict=True,
+                    allow_manual_pin=asgn is not None and asgn.location_match_status == "unmatched",
                 )
 
                 photo_count = len(record.photographs)
@@ -1008,6 +1275,7 @@ class InspectionService:
                 record.status = STATUS_SUBMITTED
                 record.submitted_at = now_naive
                 record.updated_at = now_naive
+                self._sync_inspection_to_gis(session, record, department_id, engineer_id, now_naive)
 
                 completed_assignment_payload = None
                 if asgn is not None:
@@ -1224,3 +1492,157 @@ class InspectionService:
             if not disk_path.exists():
                 raise InspectionNotFoundError("Photograph file is unavailable.")
             return disk_path, photo.mime_type, photo.original_filename
+
+    @staticmethod
+    def _compute_inspection_priority(record: Inspection) -> str:
+        """Deterministic inspection priority classification from verified damage & safety factors."""
+        if not record.is_damage_present and (record.safety_condition or "") != "Unsafe":
+            return "Low"
+        sev = (record.damage_severity or "").strip()
+        is_unsafe = (record.safety_condition or "").strip() == "Unsafe"
+        hazard_count = len(record.safety_hazards or [])
+        if sev == "Critical" or (sev == "Severe" and is_unsafe) or hazard_count >= 3:
+            return "Immediate"
+        if sev == "Severe" or is_unsafe or (sev == "Moderate" and hazard_count >= 1):
+            return "High"
+        if sev == "Moderate" or record.is_damage_present:
+            return "Moderate"
+        return "Low"
+
+    @staticmethod
+    def _sync_inspection_to_gis(
+        session,
+        record: Inspection,
+        department_id: str,
+        engineer_id: str,
+        now_naive: datetime,
+    ) -> None:
+        """Synchronize submitted portal inspections with GIS RoadSegment, MaintenanceAction & RoadAssessment."""
+        raw_road = (record.road_id or "").strip()
+        if not raw_road:
+            return
+        bind_insp = sa_inspect(session.get_bind())
+        if not (
+            bind_insp.has_table("road_segments")
+            and bind_insp.has_table("road_assessments")
+            and bind_insp.has_table("road_maintenance_actions")
+        ):
+            return
+
+        from ..models.auth_roles import RoadMaintenanceAction
+        from ..models.gis import RoadAssessment, RoadSegment, RoadWayMetadata
+        from ..gis.constants import ROAD_IMPORTANCE_WEIGHTS
+        from ..gis.mvt_service import invalidate_mvt_tile_cache
+        from ..gis.national_overview import invalidate_activation_cache
+        from ..gis.search_service import invalidate_search_cache
+        from .auth_service import resolve_department_gis_scope
+
+        dept = session.execute(
+            select(Department).where(Department.department_id == department_id)
+        ).scalar_one_or_none()
+        allowed_ids: List[str] = []
+        if dept is not None:
+            scope = resolve_department_gis_scope(session, dept)
+            allowed_ids = [str(r) for r in (scope.get("authorized_region_ids") or []) if r]
+
+        stmt = (
+            select(RoadSegment)
+            .outerjoin(RoadWayMetadata, RoadSegment.primary_osm_way_id == RoadWayMetadata.osm_way_id)
+            .where(
+                RoadSegment.active.is_(True),
+                or_(
+                    RoadSegment.segment_id == raw_road,
+                    RoadSegment.segment_key == raw_road.lower(),
+                    RoadSegment.road_ref == raw_road,
+                    RoadSegment.road_name == raw_road,
+                    RoadWayMetadata.raw_ref == raw_road,
+                ),
+            )
+        )
+        if allowed_ids:
+            stmt = stmt.where(
+                or_(
+                    RoadSegment.country_region_id.in_(allowed_ids),
+                    RoadSegment.state_region_id.in_(allowed_ids),
+                    RoadSegment.district_region_id.in_(allowed_ids),
+                    RoadSegment.subdistrict_region_id.in_(allowed_ids),
+                    RoadSegment.municipality_region_id.in_(allowed_ids),
+                )
+            )
+        seg = session.execute(stmt.limit(1)).scalar_one_or_none()
+        if seg is None:
+            return
+
+        record.calculated_priority = InspectionService._compute_inspection_priority(record)
+
+        sev = (record.damage_severity or "").strip()
+        is_unsafe = (record.safety_condition or "").strip() == "Unsafe"
+        if not record.is_damage_present and not is_unsafe:
+            new_cond = "green"
+        elif sev in {"Critical", "Severe"} or is_unsafe:
+            new_cond = "red"
+        else:
+            new_cond = "yellow"
+
+        prio_map = {"Immediate": "critical", "High": "high", "Moderate": "medium", "Low": "low"}
+        raw_prio = (record.recommended_priority or record.calculated_priority or "Moderate").strip()
+        new_prio = prio_map.get(raw_prio, "medium")
+
+        cond_weight = {"red": 1.0, "yellow": 0.6, "green": 0.15}[new_cond]
+        importance = ROAD_IMPORTANCE_WEIGHTS.get(seg.highway, 0.35)
+        prio_score = round((cond_weight * 60.0) + (importance * 25.0) + min(int(seg.report_count or 0) * 2.0, 15.0), 2)
+
+        prev_cond, prev_prio = seg.condition, seg.maintenance_priority
+        seg.condition = new_cond
+        seg.assessment_status = "verified"
+        seg.maintenance_priority = new_prio
+        seg.maintenance_priority_score = prio_score
+        seg.last_assessed_at = now_naive
+
+        action_note = " | ".join(
+            part
+            for part in (
+                f"Inspection {record.inspection_id}",
+                record.proposed_maintenance_action,
+                record.damage_remarks,
+            )
+            if part
+        )[:2000]
+        session.add(
+            RoadMaintenanceAction(
+                segment_id=seg.segment_id,
+                actor_role="civil_engineer",
+                actor_id=engineer_id,
+                department_id=department_id,
+                assigned_engineer_code=engineer_id,
+                scheduled_date=(
+                    record.proposed_maintenance_deadline.isoformat()
+                    if record.proposed_maintenance_deadline
+                    else None
+                ),
+                previous_condition=prev_cond,
+                new_condition=new_cond,
+                previous_priority=prev_prio,
+                new_priority=new_prio,
+                work_status="scheduled" if record.proposed_maintenance_deadline else "reported",
+                inspection_notes=action_note or None,
+                evidence_privacy_status="no_image",
+                created_at=now_naive,
+            )
+        )
+        session.add(
+            RoadAssessment(
+                segment_id=seg.segment_id,
+                condition=new_cond,
+                assessment_status="verified",
+                evidence_count=max(1, int(seg.report_count or 0)),
+                unique_damage_count=len(record.damage_types or []) or (1 if record.is_damage_present else 0),
+                priority_score=prio_score,
+                maintenance_priority=new_prio,
+                algorithm_version="engineer_inspection_v1",
+                assessed_at=now_naive,
+            )
+        )
+        invalidate_mvt_tile_cache()
+        invalidate_activation_cache()
+        invalidate_search_cache()

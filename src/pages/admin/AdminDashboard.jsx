@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useRouter } from '../../router.jsx';
 import DashboardSidebar from '../../components/admin/dashboard/DashboardSidebar.jsx';
@@ -6,9 +6,13 @@ import DashboardHeader from '../../components/admin/dashboard/DashboardHeader.js
 import DashboardMapWorkspace from '../../components/admin/dashboard/DashboardMapWorkspace.jsx';
 import RepairPriorityPanel from '../../components/admin/dashboard/RepairPriorityPanel.jsx';
 import RoadSummaryCards from '../../components/admin/dashboard/RoadSummaryCards.jsx';
+import { normalizeDashboardPriority } from '../../components/admin/dashboard/priorityConfig.js';
 import RoadDetailDrawer from '../../components/admin/dashboard/RoadDetailDrawer.jsx';
 import RoadInspectionPanel from '../../../srams-gis/react/RoadInspectionPanel.jsx';
 import {
+  fetchGisCoverage,
+  fetchGisSummary,
+  fetchJurisdictionReports,
   fetchParentRoadDetail,
   fetchParentRoads,
   fetchRoadSegmentDetail,
@@ -16,6 +20,7 @@ import {
   searchRoadSegments,
   sramsGisClient,
 } from '../../services/gisService.js';
+import { fetchDepartmentEngineers } from '../../services/engineerService.js';
 import { getStoredAuthToken } from '../../services/authService.js';
 import {
   buildRoadFocusState,
@@ -29,6 +34,13 @@ import {
   resolveTileProviderConfig,
 } from '../../../srams-gis/core/tileProvider.ts';
 import '../../styles/adminDashboard.css';
+
+const CONDITION_LABEL_MAP = {
+  red: 'Damaged',
+  yellow: 'Moderate',
+  green: 'Good',
+  grey: 'Unassessed',
+};
 
 export default function AdminDashboard() {
   const { user, logout } = useAuth();
@@ -61,6 +73,13 @@ export default function AdminDashboard() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
   const [flyToTarget, setFlyToTarget] = useState(null);
+  const [gisSummary, setGisSummary] = useState(null);
+  const [activeCoverageRegions, setActiveCoverageRegions] = useState([]);
+  const [maintenanceItems, setMaintenanceItems] = useState([]);
+  const [priorityFallbackItems, setPriorityFallbackItems] = useState([]);
+  const [jurisdictionReports, setJurisdictionReports] = useState([]);
+  const [assignedEngineers, setAssignedEngineers] = useState([]);
+  const [showReportsLayer, setShowReportsLayer] = useState(true);
 
   const searchSeqRef = useRef(0);
   const searchAbortRef = useRef(null);
@@ -105,6 +124,101 @@ export default function AdminDashboard() {
       active = false;
     };
   }, [user?.department_id]);
+
+  const refreshDashboardTelemetry = useCallback(async () => {
+    if (!user?.department_id) return;
+    const [summaryRes, coverageRes, maintRes, reportsRes] = await Promise.all([
+      fetchGisSummary().catch(() => null),
+      fetchGisCoverage().catch(() => null),
+      sramsGisClient.fetchMaintenanceQueue({ limit: 25 }).catch(() => null),
+      fetchJurisdictionReports({ limit: 50 }).catch(() => null),
+    ]);
+    if (summaryRes) setGisSummary(summaryRes);
+    if (Array.isArray(coverageRes?.regions)) {
+      setActiveCoverageRegions(
+        coverageRes.regions.filter((r) => r.activation_status === 'active')
+      );
+    }
+    const maintList = Array.isArray(maintRes?.items) ? maintRes.items : [];
+    setMaintenanceItems(maintList);
+    setJurisdictionReports(Array.isArray(reportsRes?.items) ? reportsRes.items : []);
+
+    if (maintList.length === 0 && (summaryRes?.assessed_segments || 0) > 0) {
+      const [critRes, highRes] = await Promise.all([
+        searchRoadSegments({ priority: 'critical', groupBy: 'segment', limit: 15 }).catch(() => null),
+        searchRoadSegments({ priority: 'high', groupBy: 'segment', limit: 15 }).catch(() => null),
+      ]);
+      const merged = [
+        ...(Array.isArray(critRes?.items) ? critRes.items : []),
+        ...(Array.isArray(highRes?.items) ? highRes.items : []),
+      ];
+      setPriorityFallbackItems(merged);
+    } else {
+      setPriorityFallbackItems([]);
+    }
+  }, [user?.department_id]);
+
+  useEffect(() => {
+    refreshDashboardTelemetry();
+    if (!user?.department_id) {
+      setAssignedEngineers([]);
+      return undefined;
+    }
+    let active = true;
+    fetchDepartmentEngineers()
+      .then((items) => {
+        if (!active || !Array.isArray(items)) return;
+        setAssignedEngineers(
+          items.map((eng) => ({
+            ...eng,
+            engineer_code: eng.engineer_code || eng.engineer_id,
+          }))
+        );
+      })
+      .catch(() => {
+        if (active) setAssignedEngineers([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.department_id, refreshDashboardTelemetry]);
+
+  const priorityRecords = useMemo(() => {
+    const source = maintenanceItems.length > 0 ? maintenanceItems : priorityFallbackItems;
+    return source.map((item) => {
+      const priority = normalizeDashboardPriority(item.new_priority ?? item.maintenance_priority);
+      const rawCond = String(
+        item.segment_condition || item.new_condition || item.condition || 'grey'
+      ).toLowerCase();
+      return {
+        id: item.action_id || item.segment_id,
+        segmentId: item.segment_id,
+        roadName:
+          item.road_name ||
+          item.road_ref ||
+          `Segment ${String(item.segment_id || '').slice(0, 8)}`,
+        priority,
+        condition: CONDITION_LABEL_MAP[rawCond] || 'Unassessed',
+      };
+    });
+  }, [maintenanceItems, priorityFallbackItems]);
+
+  const countsByPriority = useMemo(() => {
+    const counts = { immediate: 0, high: 0, moderate: 0, low: 0 };
+    if (priorityRecords.length > 0) {
+      priorityRecords.forEach((rec) => {
+        if (Object.prototype.hasOwnProperty.call(counts, rec.priority)) {
+          counts[rec.priority] += 1;
+        }
+      });
+      return counts;
+    }
+    if (gisSummary) {
+      counts.high = Number(gisSummary.high_priority_segments || 0);
+      return counts;
+    }
+    return undefined;
+  }, [priorityRecords, gisSummary]);
 
   const runRoadSearch = useCallback(
     async (queryText = '', modeOverride = null) => {
@@ -339,6 +453,17 @@ export default function AdminDashboard() {
   const handleNavigateModule = (item) => {
     if (item?.path) {
       navigate(item.path);
+      return;
+    }
+    if (item?.id === 'road-management') {
+      navigate('/gis');
+    } else if (item?.id === 'maintenance') {
+      document.getElementById('repair-priority-heading')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (item?.id === 'complaints') {
+      setShowReportsLayer(true);
+      document.getElementById('road-condition-map-heading')?.scrollIntoView({ behavior: 'smooth' });
+    } else if (item?.id === 'reports-analytics') {
+      document.getElementById('srams-priority-summary-heading')?.scrollIntoView({ behavior: 'smooth' });
     }
   };
 
@@ -380,7 +505,6 @@ export default function AdminDashboard() {
           title="Road Condition & Maintenance Priority Dashboard"
           subtitle="Monitor road conditions and maintenance priorities across your jurisdiction."
           user={user}
-          notifications={[]}
           isSigningOut={isSigningOut}
           onOpenMobileMenu={() => setIsMobileSidebarOpen(true)}
           onOpenProfile={handleOpenProfile}
@@ -396,6 +520,9 @@ export default function AdminDashboard() {
               gisLoading={gisLoading}
               gisError={gisError}
               tileState={tileState}
+              activeCoverageRegions={activeCoverageRegions}
+              reports={jurisdictionReports}
+              showReports={showReportsLayer}
               selectedSegmentFeature={selectedSegmentFeature}
               highlightedCorridor={highlightedCorridor}
               flyToTarget={flyToTarget}
@@ -621,10 +748,15 @@ export default function AdminDashboard() {
               onTileLoad={() => dispatchTile({ type: 'TILE_LOAD' })}
               onTileError={(err) => dispatchTile({ type: 'TILE_ERROR', error: err })}
             />
-            <RepairPriorityPanel records={[]} />
+            <RepairPriorityPanel
+              records={priorityRecords}
+              onSelectRecord={(rec) =>
+                rec?.segmentId && handleSelectSegment(rec.segmentId, { clearParentRoad: true })
+              }
+            />
           </div>
 
-          <RoadSummaryCards />
+          <RoadSummaryCards countsByPriority={countsByPriority} gisSummary={gisSummary} />
         </main>
       </div>
 
@@ -737,8 +869,12 @@ export default function AdminDashboard() {
               error={detailError}
               viewportInCoverage={Boolean(gisContext?.gis_configured)}
               authPrincipal={user}
+              assignedEngineers={assignedEngineers}
               gisClient={sramsGisClient}
-              onSegmentUpdated={handleSelectSegment}
+              onSegmentUpdated={(segId) => {
+                handleSelectSegment(segId);
+                refreshDashboardTelemetry();
+              }}
               onClose={() => setIsDetailDrawerOpen(false)}
             />
           </div>

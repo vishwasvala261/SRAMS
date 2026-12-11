@@ -10,14 +10,15 @@ Enforces:
 """
 
 import logging
+import uuid
 from datetime import datetime
 from typing import Callable, Dict, List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 
 from ..database import Database
-from ..models import ROLE_PRIMARY_ADMIN, Administrator, Department, Engineer
+from ..models import ROLE_PRIMARY_ADMIN, Administrator, CivilEngineer, Department, Engineer
 from ..utils.security import generate_temporary_password, hash_password
 from ..utils.validators import ENGINEER_OTHER_QUALIFICATION, validate_engineer_payload
 from .id_generation_service import (
@@ -361,6 +362,32 @@ class EngineerService:
                 )
                 session.add(engineer)
                 session.flush()
+                if sa_inspect(session.get_bind()).has_table("civil_engineers"):
+                    existing_ce = session.scalar(
+                        select(CivilEngineer.engineer_id).where(
+                            (CivilEngineer.engineer_code == engineer_id)
+                            | (CivilEngineer.email == str(clean["email"]))
+                        )
+                    )
+                    if existing_ce is None:
+                        session.add(
+                            CivilEngineer(
+                                engineer_id=str(uuid.uuid4()),
+                                engineer_code=engineer_id,
+                                department_id=department.department_id,
+                                full_name=str(clean["full_name"]),
+                                email=str(clean["email"]),
+                                designation=(
+                                    str(clean["other_qualification"])
+                                    if is_other
+                                    else str(clean["qualification"])
+                                )[:100],
+                                password_hash=password_hash,
+                                assigned_region_ids_json="[]",
+                                status="ACTIVE",
+                            )
+                        )
+                        session.flush()
                 logger.info(
                     "Inserted engineer record into transaction (engineer_id=%s, department=%s)",
                     engineer_id,

@@ -150,6 +150,10 @@ export async function fetchAuthenticatedEngineer() {
   }
 }
 
+export function getActiveEngineerCsrfToken() {
+  return activeEngineerCsrfToken;
+}
+
 export async function ensureEngineerCsrfToken() {
   if (activeEngineerCsrfToken) {
     return activeEngineerCsrfToken;

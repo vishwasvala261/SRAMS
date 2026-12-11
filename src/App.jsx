@@ -23,7 +23,7 @@ import MyInspections from './pages/engineer/MyInspections.jsx';
 import MyScheduledInspections from './pages/engineer/MyScheduledInspections.jsx';
 import NewInspection from './pages/engineer/NewInspection.jsx';
 import NewInspectionSelection from './pages/engineer/NewInspectionSelection.jsx';
-import EngineerModulePlaceholder from './pages/engineer/EngineerModulePlaceholder.jsx';
+import EngineerGisWorkspacePage from './pages/engineer/EngineerGisWorkspacePage.jsx';
 import ProtectedAdminRoute from './components/admin/ProtectedAdminRoute.jsx';
 import ProtectedEngineerRoute from './components/engineer/ProtectedEngineerRoute.jsx';
 import Navbar from './components/Navbar.jsx';
@@ -168,7 +168,7 @@ function AppRoutes() {
   if (pathname === '/engineer/assessment') {
     return (
       <ProtectedEngineerRoute>
-        <EngineerModulePlaceholder moduleId="road-assessment" />
+        <EngineerGisWorkspacePage moduleId="road-assessment" />
       </ProtectedEngineerRoute>
     );
   }
@@ -176,7 +176,7 @@ function AppRoutes() {
   if (pathname === '/engineer/reports') {
     return (
       <ProtectedEngineerRoute>
-        <EngineerModulePlaceholder moduleId="inspection-reports" />
+        <EngineerGisWorkspacePage moduleId="inspection-reports" />
       </ProtectedEngineerRoute>
     );
   }
@@ -184,7 +184,7 @@ function AppRoutes() {
   if (pathname === '/engineer/complaints') {
     return (
       <ProtectedEngineerRoute>
-        <EngineerModulePlaceholder moduleId="citizen-complaints" />
+        <EngineerGisWorkspacePage moduleId="citizen-complaints" />
       </ProtectedEngineerRoute>
     );
   }
@@ -192,7 +192,7 @@ function AppRoutes() {
   if (pathname === '/engineer/maintenance') {
     return (
       <ProtectedEngineerRoute>
-        <EngineerModulePlaceholder moduleId="maintenance-tracking" />
+        <EngineerGisWorkspacePage moduleId="maintenance-tracking" />
       </ProtectedEngineerRoute>
     );
   }

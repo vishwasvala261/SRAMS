@@ -1,9 +1,11 @@
 """Request validation for department registration. Returns clean values + field errors."""
 
+import math
 import re
 import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Dict, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 PHONE_PATTERN = re.compile(r"^[+]?[0-9][0-9\s\-()]{8,17}$")
@@ -295,6 +297,7 @@ def validate_inspection_payload(
     payload,
     inspection_date: date,
     strict: bool = False,
+    allow_manual_pin: bool = False,
 ) -> Tuple[Dict[str, object], Dict[str, str]]:
     """
     Validate New Inspection fields.
@@ -313,7 +316,7 @@ def validate_inspection_payload(
     if road_id:
         if len(road_id) > 64 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-_/\s]{0,63}", road_id):
             errors["road_id"] = "Enter a valid alphanumeric Road ID."
-    elif strict:
+    elif strict and not (allow_manual_pin and str(payload.get("location_match_status") or "").lower() == "unmatched"):
         errors["road_id"] = "Road ID is required."
     clean["road_id"] = road_id or None
 
@@ -329,6 +332,9 @@ def validate_inspection_payload(
     elif strict:
         errors["road_location"] = "Road Location is required."
     clean["road_location"] = road_location or None
+
+    clean.update(_validate_inspection_location(payload, errors))
+    _validate_actual_inspection_location(payload, clean, errors)
 
     additional_loc = _clean_multiline(payload.get("additional_location_details"), 500)
     clean["additional_location_details"] = additional_loc or None
@@ -526,14 +532,21 @@ def validate_assignment_payload(
 
     clean: Dict[str, object] = {}
 
+    clean.update(_validate_inspection_location(payload, errors))
+
+    manual_pin = str(clean.get("location_match_status") or "").lower() == "unmatched"
     if is_create or "road_id" in payload:
         road_id = normalize_road_id(payload.get("road_id"))
-        if not road_id:
+        if manual_pin:
+            if road_id:
+                errors["road_id"] = "An unmatched manual pin cannot include a road ID."
+            road_id = None
+        elif not road_id:
             errors["road_id"] = "Road ID is required."
         elif len(road_id) > 64 or not _ROAD_ID_PATTERN.match(road_id):
             errors["road_id"] = "Enter a valid alphanumeric Road ID."
         clean["road_id"] = road_id
-        clean["normalized_road_id"] = normalized_road_key(road_id)
+        clean["normalized_road_id"] = normalized_road_key(road_id) if road_id else None
 
     if is_create or "road_name" in payload:
         road_name = _clean_text(payload.get("road_name"))
@@ -579,3 +592,113 @@ def validate_assignment_payload(
         clean["correction_reason"] = reason
 
     return clean, errors
+
+
+def _validate_inspection_location(payload: dict, errors: Dict[str, str]) -> Dict[str, object]:
+    """Validate optional map-selected inspection metadata without requiring it for legacy forms."""
+    output: Dict[str, object] = {}
+    if not any(key in payload for key in (
+        "road_segment_id", "latitude", "longitude", "location_match_status",
+        "location_source", "admin_region_id", "admin_region_name", "match_distance_m",
+    )):
+        return output
+    raw_lat, raw_lon = payload.get("latitude"), payload.get("longitude")
+    if raw_lat in (None, "") and raw_lon in (None, ""):
+        output.update({
+            "road_segment_id": str(payload.get("road_segment_id") or "").strip() or None,
+            "latitude": None,
+            "longitude": None,
+            "location_match_status": None,
+            "location_source": None,
+            "admin_region_id": str(payload.get("admin_region_id") or "").strip() or None,
+            "admin_region_name": str(payload.get("admin_region_name") or "").strip()[:200] or None,
+            "match_distance_m": None,
+        })
+        return output
+    try:
+        lat, lon = float(raw_lat), float(raw_lon)
+        if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError
+    except (TypeError, ValueError):
+        errors["latitude"] = "Provide valid WGS84 latitude and longitude together."
+        errors["longitude"] = "Provide valid WGS84 latitude and longitude together."
+        return output
+    status = str(payload.get("location_match_status") or "matched").strip().lower()
+    segment_id = str(payload.get("road_segment_id") or "").strip()
+    source = str(payload.get("location_source") or ("manual_pin" if status == "unmatched" else "road_segment")).strip().lower()
+    if status not in {"matched", "unmatched"}:
+        errors["location_match_status"] = "Invalid location match status."
+    if status == "matched" and (not segment_id or len(segment_id) > 36):
+        errors["road_segment_id"] = "Select an imported SRAMS road segment before saving a matched location."
+    if status == "unmatched" and segment_id:
+        errors["road_segment_id"] = "An unmatched manual pin cannot include a road segment."
+    if source not in {"map_pin", "road_segment", "manual_pin"}:
+        errors["location_source"] = "Invalid location source."
+    if status == "unmatched" and (source != "manual_pin" or payload.get("manual_pin_confirmed") is not True):
+        errors["manual_pin_confirmed"] = "Explicitly confirm that this location has no verified road match."
+    raw_distance = payload.get("match_distance_m")
+    distance = None
+    if raw_distance not in (None, ""):
+        try:
+            distance = float(raw_distance)
+            if not math.isfinite(distance) or distance < 0 or distance > 10000:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors["match_distance_m"] = "Match distance must be a valid non-negative number."
+    output.update({
+        "road_segment_id": segment_id or None,
+        "latitude": lat,
+        "longitude": lon,
+        "location_match_status": status,
+        "location_source": source,
+        "admin_region_id": str(payload.get("admin_region_id") or "").strip() or None,
+        "admin_region_name": str(payload.get("admin_region_name") or "").strip()[:200] or None,
+        "match_distance_m": distance,
+        "manual_pin_confirmed": payload.get("manual_pin_confirmed") is True,
+    })
+    return output
+
+
+def _validate_actual_inspection_location(payload: dict, clean: Dict[str, object], errors: Dict[str, str]) -> None:
+    keys = ("actual_latitude", "actual_longitude", "actual_gps_accuracy_m", "actual_location_captured_at", "actual_location_source")
+    if not any(key in payload for key in keys):
+        return
+    raw_lat, raw_lon = payload.get("actual_latitude"), payload.get("actual_longitude")
+    if raw_lat in (None, "") and raw_lon in (None, ""):
+        clean.update({key: None for key in keys})
+        return
+    try:
+        lat, lon = float(raw_lat), float(raw_lon)
+        if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError
+    except (TypeError, ValueError):
+        errors["actual_latitude"] = "Provide valid actual WGS84 coordinates."
+        errors["actual_longitude"] = "Provide valid actual WGS84 coordinates."
+        return
+    try:
+        accuracy = float(payload.get("actual_gps_accuracy_m"))
+        if not math.isfinite(accuracy) or accuracy < 0 or accuracy > 10000:
+            raise ValueError
+    except (TypeError, ValueError):
+        errors["actual_gps_accuracy_m"] = "Provide a valid non-negative GPS accuracy in metres."
+        accuracy = None
+    raw_time = str(payload.get("actual_location_captured_at") or "").strip()
+    try:
+        captured_at = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+        if captured_at.tzinfo is not None:
+            captured_at = captured_at.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    except ValueError:
+        errors["actual_location_captured_at"] = "Provide a valid ISO capture timestamp."
+        captured_at = None
+    source = str(payload.get("actual_location_source") or "").strip().lower()
+    if source != "gps":
+        errors["actual_location_source"] = "Actual location must identify GPS as its source."
+    if errors.get("actual_gps_accuracy_m") or errors.get("actual_location_captured_at") or errors.get("actual_location_source"):
+        return
+    clean.update({
+        "actual_latitude": lat,
+        "actual_longitude": lon,
+        "actual_gps_accuracy_m": accuracy,
+        "actual_location_captured_at": captured_at,
+        "actual_location_source": source,
+    })

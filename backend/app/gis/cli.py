@@ -7,7 +7,7 @@ import logging
 import os
 import sys
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import Config
@@ -16,6 +16,7 @@ from ..models import Administrator, CivilEngineer, Department
 from ..services.auth_service import AuthService
 from ..services.directory_service import LocationDirectoryService
 from ..services.registration_service import RegistrationService
+from .corridor_backfill import backfill_road_corridors, inspect_corridor_backfill_plan
 from .importer import (
     NationalOsmImporter,
     check_system_capacity,
@@ -40,6 +41,8 @@ from .roles_migration import (
     inspect_005_plan,
     rollback_005_migration,
 )
+
+logger = logging.getLogger("srams.gis.cli")
 
 
 def _read_cli_password(password_env: str | None) -> str:
@@ -208,6 +211,16 @@ def main(argv=None) -> int:
     sstat.add_argument("--status", required=True, choices=("ACTIVE", "DISABLED"))
     sstat.add_argument("--db-url", default=None)
 
+    bcorr = sub.add_parser(
+        "backfill-corridors",
+        help="Dry-run or apply parent road_corridors backfill linking existing road_segments.",
+    )
+    bcorr_grp = bcorr.add_mutually_exclusive_group()
+    bcorr_grp.add_argument("--dry-run", action="store_true", help="Read-only preview (default).")
+    bcorr_grp.add_argument("--apply", action="store_true", help="Create missing corridors and link segments.")
+    bcorr.add_argument("--batch-ways", type=int, default=500)
+    bcorr.add_argument("--db-url", default=None)
+
     register_osm_ingestion_subparsers(sub)
 
     args = parser.parse_args(argv)
@@ -298,12 +311,40 @@ def main(argv=None) -> int:
             include_non_motorable=bool(getattr(args, "include_non_motorable", False)),
         )
         if args.command == "status":
-            db.create_all()
-            print(json.dumps(importer.coverage_report(), indent=2))
+            tables = set(sa_inspect(db.engine).get_table_names())
+            required_tables = {"admin_regions", "road_segments"}
+            missing_tables = sorted(required_tables - tables)
+            if missing_tables:
+                print(
+                    json.dumps(
+                        {
+                            "schema_ready": False,
+                            "missing_tables": missing_tables,
+                            "coverage": None,
+                        },
+                        indent=2,
+                    )
+                )
+                return 0
+            print(
+                json.dumps(
+                    {
+                        "schema_ready": True,
+                        "coverage": importer.coverage_report(),
+                    },
+                    indent=2,
+                )
+            )
             return 0
 
         if args.command == "verify-mysql-tablespace":
-            target_dir = args.data_dir or cfg.gis_mysql_data_directory or "D:/SRAMS_MYSQL_DATA"
+            target_dir = args.data_dir or cfg.gis_mysql_data_directory
+            if not target_dir:
+                print(
+                    "Set GIS_MYSQL_DATA_DIRECTORY or pass --data-dir for this explicit verifier.",
+                    file=sys.stderr,
+                )
+                return 2
             print(
                 json.dumps(
                     verify_mysql_external_tablespace(db, target_dir, phase=args.phase), indent=2
@@ -313,6 +354,9 @@ def main(argv=None) -> int:
 
         if args.command == "migrate-mysql":
             target_dir = args.data_dir if args.data_dir is not None else cfg.gis_mysql_data_directory
+            logger.warning(
+                "Explicit schema mutation requested by 'migrate-mysql'; target URL is not logged."
+            )
             print(json.dumps(apply_gis_mysql_migrations(db, data_directory=target_dir), indent=2))
             return 0
 
@@ -320,8 +364,10 @@ def main(argv=None) -> int:
             parts_dir = args.partitions_dir or f"{cfg.gis_data_dir.rstrip('/\\\\')}/partitions"
             backup_dir = args.backup_dir or f"{cfg.gis_data_dir.rstrip('/\\\\')}/backups"
             if args.rollback:
+                logger.warning("Explicit schema rollback requested by 'enrich-road-metadata --rollback'.")
                 res = rollback_metadata_backfill(db, confirm_drop=bool(args.confirm_drop))
             elif args.apply:
+                logger.warning("Explicit schema migration requested by 'enrich-road-metadata --apply'.")
                 res = apply_metadata_backfill(
                     db,
                     partitions_dir=parts_dir,
@@ -340,8 +386,10 @@ def main(argv=None) -> int:
         if args.command == "migrate-roles":
             backup_dir = args.backup_dir or f"{cfg.gis_data_dir.rstrip('/\\\\')}/backups"
             if args.rollback:
+                logger.warning("Explicit schema rollback requested by 'migrate-roles --rollback'.")
                 res = rollback_005_migration(db, confirm_drop=bool(args.confirm_drop))
             elif args.apply:
+                logger.warning("Explicit schema migration requested by 'migrate-roles --apply'.")
                 res = apply_005_migration(db, backup_dir=backup_dir)
             else:
                 res = inspect_005_plan(db, backup_dir=backup_dir)
@@ -351,8 +399,10 @@ def main(argv=None) -> int:
         if args.command == "migrate-maintenance":
             backup_dir = args.backup_dir or f"{cfg.gis_data_dir.rstrip('/\\\\')}/backups"
             if args.rollback:
+                logger.warning("Explicit schema rollback requested by 'migrate-maintenance --rollback'.")
                 res = rollback_006_migration(db, confirm_drop=bool(args.confirm_drop))
             elif args.apply:
+                logger.warning("Explicit schema migration requested by 'migrate-maintenance --apply'.")
                 res = apply_006_migration(db, backup_dir=backup_dir)
             else:
                 res = inspect_006_plan(db, backup_dir=backup_dir)
@@ -435,7 +485,19 @@ def main(argv=None) -> int:
             print(json.dumps({"entity": args.entity, "id": args.id, "status": args.status}, indent=2))
             return 0
 
+        if args.command == "backfill-corridors":
+            res = backfill_road_corridors(
+                db,
+                dry_run=not bool(args.apply),
+                batch_ways=int(args.batch_ways or 500),
+            )
+            print(json.dumps(res, indent=2))
+            return 0
+
         if args.command == "import-region":
+            logger.warning(
+                "Explicit GIS import requested; importer may create missing schema and write road data."
+            )
             res = importer.import_region(
                 region_identifier=args.region,
                 pbf_path=args.pbf or cfg.gis_pbf_path,
@@ -462,6 +524,9 @@ def main(argv=None) -> int:
                     file=sys.stderr,
                 )
                 return 2
+            logger.warning(
+                "Explicit GIS import requested; importer may create missing schema and write road data."
+            )
             res = importer.run_import(
                 pbf_path=args.pbf or cfg.gis_pbf_path,
                 resume=not args.no_resume,

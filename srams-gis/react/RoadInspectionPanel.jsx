@@ -270,6 +270,50 @@ export default function RoadInspectionPanel({
             </div>
           </dl>
 
+          {detail?.rhi && (
+            <div className="gis-subpanel">
+              <div className="hit-top">
+                <h4>Road Health Index ({detail.rhi.algorithm_version || 'srams-rhi-v2'})</h4>
+                <span className="gis-pill">
+                  {detail.rhi.rhi_score != null
+                    ? `RHI ${detail.rhi.rhi_score}/100 (Grade ${detail.rhi.rhi_grade})`
+                    : 'Unassessed'}
+                </span>
+              </div>
+              <div className="hit-meta" style={{ marginBottom: '0.35rem' }}>
+                <span>
+                  Source:{' '}
+                  {detail.rhi.verified_by_engineer
+                    ? 'Engineer-Verified Inspection'
+                    : detail.rhi.ai_detection_count > 0
+                    ? 'AI Detection (Unverified by Engineer)'
+                    : 'Citizen Report / Unverified'}
+                </span>
+                {detail.rhi.priority_score != null && (
+                  <span>Priority Score: {detail.rhi.priority_score}/100</span>
+                )}
+              </div>
+              {Array.isArray(detail.rhi.factors) && detail.rhi.factors.length > 0 && (
+                <ul className="gis-history-list">
+                  {detail.rhi.factors.map((f) => (
+                    <li key={f.key} className="gis-history-item">
+                      <div className="hit-top">
+                        <strong>{f.label}</strong>
+                        <span>
+                          {f.impact >= 0 ? `+${f.impact}` : f.impact} ({Math.round(Number(f.weight || 0) * 100)}% wt)
+                        </span>
+                      </div>
+                      <div className="hit-meta">
+                        <span>Value: {String(f.raw_value)}</span>
+                        <span>Status: {f.data_status}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {!jurisdictionActive && (
             <div className="gis-subpanel">
               <p className="gis-muted-note">

@@ -7,14 +7,20 @@ Uses the DB_* settings from backend/.env.
 """
 
 import logging
+import os
 import re
 import sys
+import argparse
+
+if sys.platform == "win32":
+    os.environ.setdefault("DISABLE_SQLALCHEMY_CEXT_RUNTIME", "1")
 
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import URL
 
 from app.config import build_database_connect_args, build_database_url
 from app.database import Database
+from app.schema_safety import require_schema_bootstrap_enabled, schema_bootstrap_enabled
 
 logger = logging.getLogger("srams.init_db")
 
@@ -25,6 +31,7 @@ def apply_incremental_migrations(engine) -> None:
     (`create_all` only creates missing tables, it never adds columns).
     Mirrors migrations/004_engineer_registration_hardening.sql. Never drops data.
     """
+    require_schema_bootstrap_enabled("Incremental schema migration helper")
     insp = inspect(engine)
     tables = set(insp.get_table_names())
     dialect = engine.dialect.name
@@ -95,8 +102,25 @@ def apply_incremental_migrations(engine) -> None:
                 )
 
             if dialect == "mysql" and "inspection_assignments" in tables:
-                fks = {fk.get("name") for fk in insp.get_foreign_keys("inspections")}
-                if "fk_inspections_assignment_id" not in fks:
+                assignment_fks = [
+                    fk
+                    for fk in insp.get_foreign_keys("inspections")
+                    if "assignment_id" in (fk.get("constrained_columns") or [])
+                ]
+                expected_assignment_fk = any(
+                    fk.get("constrained_columns") == ["assignment_id"]
+                    and fk.get("referred_table") == "inspection_assignments"
+                    and fk.get("referred_columns") == ["assignment_id"]
+                    and str((fk.get("options") or {}).get("ondelete", "")).upper() == "SET NULL"
+                    and str((fk.get("options") or {}).get("onupdate", "")).upper() == "CASCADE"
+                    for fk in assignment_fks
+                )
+                if assignment_fks and not expected_assignment_fk:
+                    raise RuntimeError(
+                        "inspections.assignment_id has an incompatible foreign key; "
+                        "review the existing constraint before schema bootstrap."
+                    )
+                if not assignment_fks:
                     conn.execute(
                         text(
                             "ALTER TABLE inspections ADD CONSTRAINT fk_inspections_assignment_id "
@@ -134,7 +158,134 @@ def apply_incremental_migrations(engine) -> None:
                     )
 
 
+def inspect_pending_migrations(url=None, connect_args=None) -> dict:
+    """
+    Read-only preflight checking which portal/GIS tables exist and remain pending in DB.
+    Never executes DDL.
+    """
+    portal_tables = (
+        ("002_admin_sessions.sql", "admin_sessions"),
+        ("003_engineers.sql", "engineers"),
+        ("004_engineer_registration_hardening.sql", "engineer_sequence_counters"),
+        ("005_engineer_sessions.sql", "engineer_sessions"),
+        ("006_inspections.sql", "inspection_id_counters"),
+        ("006_inspections.sql", "inspections"),
+        ("006_inspections.sql", "inspection_damage_types"),
+        ("006_inspections.sql", "inspection_safety_hazards"),
+        ("006_inspections.sql", "inspection_photographs"),
+        ("007_inspection_assignments.sql", "assignment_id_counters"),
+        ("007_inspection_assignments.sql", "inspection_assignments"),
+        ("007_inspection_assignments.sql", "notifications"),
+        ("007_inspection_assignments.sql", "assignment_activity_history"),
+        ("014_osm_ingestion_staging.sql", "osm_ingestion_batches"),
+        ("015_road_corridors.sql", "road_corridors"),
+    )
+    url = url or build_database_url()
+    if url is None:
+        return {"configured": False, "existing_tables": [], "missing_portal_tables": []}
+
+    if connect_args is None and str(url).startswith("mysql"):
+        connect_args = build_database_connect_args()
+
+    engine_kwargs = {"pool_pre_ping": True, "future": True}
+    if connect_args:
+        engine_kwargs["connect_args"] = dict(connect_args)
+
+    engine = create_engine(url, **engine_kwargs)
+    try:
+        insp = inspect(engine)
+        existing = sorted(insp.get_table_names())
+        existing_set = set(existing)
+        missing = [
+            {"migration": mig, "table": tbl}
+            for mig, tbl in portal_tables
+            if tbl not in existing_set
+        ]
+        return {
+            "configured": True,
+            "existing_tables": existing,
+            "missing_tables": missing,
+        }
+    finally:
+        engine.dispose()
+
+
+def verify_mysql_connectivity(url=None, connect_args=None) -> dict:
+    """
+    Verify MySQL server connectivity and key InnoDB variables without exposing credentials.
+    Never includes usernames, passwords, URLs, or raw driver error text in its return value.
+    """
+    url = url or build_database_url()
+    if url is None:
+        return {"configured": False, "connected": False, "reason": "DATABASE_NOT_CONFIGURED"}
+
+    db_name = url.database or "srams_db"
+    if not str(url).startswith("mysql"):
+        return {
+            "configured": True,
+            "dialect": url.get_backend_name(),
+            "connected": False,
+            "reason": "NON_MYSQL_URL",
+        }
+
+    if connect_args is None:
+        connect_args = build_database_connect_args()
+    server_url: URL = url.set(database=None)
+    engine_kwargs = {"pool_pre_ping": True, "future": True}
+    if connect_args:
+        engine_kwargs["connect_args"] = dict(connect_args)
+    server_engine = create_engine(server_url, **engine_kwargs)
+    try:
+        with server_engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT VERSION(), @@innodb_file_per_table, @@innodb_directories, @@datadir"
+                )
+            ).one()
+            db_exists = bool(
+                conn.execute(
+                    text(
+                        "SELECT 1 FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = :db_name"
+                    ),
+                    {"db_name": db_name},
+                ).scalar()
+            )
+            table_count = 0
+            if db_exists:
+                table_count = int(
+                    conn.execute(
+                        text(
+                            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = :db_name"
+                        ),
+                        {"db_name": db_name},
+                    ).scalar_one()
+                )
+        return {
+            "configured": True,
+            "connected": True,
+            "mysql_version": str(row[0]),
+            "innodb_file_per_table": int(row[1]),
+            "innodb_directories": str(row[2] or ""),
+            "datadir": str(row[3] or ""),
+            "target_database": db_name,
+            "target_database_exists": db_exists,
+            "existing_table_count": table_count,
+        }
+    except Exception as exc:
+        orig_args = getattr(getattr(exc, "orig", None), "args", None) or ()
+        mysql_errno = orig_args[0] if orig_args and isinstance(orig_args[0], int) else None
+        return {
+            "configured": True,
+            "connected": False,
+            "error_type": type(exc).__name__,
+            "mysql_errno": mysql_errno,
+        }
+    finally:
+        server_engine.dispose()
+
+
 def ensure_mysql_database_and_tables(url=None, connect_args=None) -> bool:
+    require_schema_bootstrap_enabled("Database bootstrap and incremental initialization")
     url = url or build_database_url()
     if url is None:
         return False
@@ -177,7 +328,26 @@ def ensure_mysql_database_and_tables(url=None, connect_args=None) -> bool:
     return True
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Explicitly initialize the SRAMS database schema.")
+    parser.add_argument(
+        "--confirm-schema-bootstrap",
+        action="store_true",
+        help="Acknowledge that this command creates missing schema and applies incremental DDL.",
+    )
+    args = parser.parse_args(argv)
+    if not schema_bootstrap_enabled():
+        print(
+            "Schema bootstrap is disabled by SRAMS_AUTO_SCHEMA_BOOTSTRAP. "
+            "No database connection or schema operation was attempted."
+        )
+        return 3
+    if not args.confirm_schema_bootstrap:
+        print(
+            "This command can create a database, create tables, and apply incremental DDL. "
+            "Re-run with --confirm-schema-bootstrap only for an approved target."
+        )
+        return 3
     url = build_database_url()
     if url is None:
         print(

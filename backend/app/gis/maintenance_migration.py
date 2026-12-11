@@ -12,13 +12,13 @@ from typing import Dict, List
 
 from sqlalchemy import func, inspect as sa_inspect, select, text
 
-from ..config import BACKEND_DIR
+from ..config import BACKEND_DIR, default_gis_backup_dir
 from ..database import Database
 from ..models.auth_roles import RoadMaintenanceAction
 from ..models.gis import AdminRegion, RoadSegment, RoadWayMetadata
 
 MIGRATION_006_PATH = os.path.join(
-    BACKEND_DIR, "migrations", "006_maintenance_evidence_and_assignments.sql"
+    BACKEND_DIR, "migrations", "013_maintenance_evidence_and_assignments.sql"
 )
 NEW_COLS_006 = (
     ("assigned_engineer_code", "VARCHAR(32) NULL"),
@@ -56,7 +56,8 @@ def _snapshot_state(session) -> Dict[str, object]:
     }
 
 
-def inspect_006_plan(database: Database, backup_dir: str = "D:/SRAMS_DATA/backups") -> Dict[str, object]:
+def inspect_006_plan(database: Database, backup_dir: str | None = None) -> Dict[str, object]:
+    backup_dir = backup_dir or default_gis_backup_dir()
     if not database.is_configured or database.engine is None:
         raise RuntimeError("Database is not configured.")
     with database.session() as session:
@@ -76,10 +77,11 @@ def inspect_006_plan(database: Database, backup_dir: str = "D:/SRAMS_DATA/backup
     }
 
 
-def apply_006_migration(database: Database, backup_dir: str = "D:/SRAMS_DATA/backups") -> Dict[str, object]:
+def apply_006_migration(database: Database, backup_dir: str | None = None) -> Dict[str, object]:
     if not database.is_configured or database.engine is None:
         raise RuntimeError("Database is not configured.")
 
+    backup_dir = backup_dir or default_gis_backup_dir()
     os.makedirs(backup_dir, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     snapshot_path = os.path.join(backup_dir, f"pre_006_snapshot_{ts}.json").replace("\\", "/")

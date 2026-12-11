@@ -19,8 +19,10 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    inspect as sa_inspect,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.mysql import VARCHAR as MySQLVARCHAR
+from sqlalchemy.orm import Mapped, defer, mapped_column, relationship
 
 from ..database import Base
 from .gis_types import GeometryColumn, register_mysql_spatial_index
@@ -173,32 +175,62 @@ class RoadCorridor(Base):
 
     region_id: Mapped[Optional[str]] = mapped_column(
         String(36),
-        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        ForeignKey(
+            "admin_regions.region_id",
+            name="fk_road_corridors_region",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
     country_region_id: Mapped[Optional[str]] = mapped_column(
         String(36),
-        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        ForeignKey(
+            "admin_regions.region_id",
+            name="fk_road_corridors_country",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
     state_region_id: Mapped[Optional[str]] = mapped_column(
         String(36),
-        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        ForeignKey(
+            "admin_regions.region_id",
+            name="fk_road_corridors_state",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
     district_region_id: Mapped[Optional[str]] = mapped_column(
         String(36),
-        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        ForeignKey(
+            "admin_regions.region_id",
+            name="fk_road_corridors_district",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
     subdistrict_region_id: Mapped[Optional[str]] = mapped_column(
         String(36),
-        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        ForeignKey(
+            "admin_regions.region_id",
+            name="fk_road_corridors_subdistrict",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
     municipality_region_id: Mapped[Optional[str]] = mapped_column(
         String(36),
-        ForeignKey("admin_regions.region_id", ondelete="SET NULL", onupdate="CASCADE"),
+        ForeignKey(
+            "admin_regions.region_id",
+            name="fk_road_corridors_municipality",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
 
@@ -248,8 +280,15 @@ class RoadSegment(Base):
 
     segment_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     road_id: Mapped[Optional[str]] = mapped_column(
-        String(36),
-        ForeignKey("road_corridors.road_id", ondelete="SET NULL", onupdate="CASCADE"),
+        String(36).with_variant(
+            MySQLVARCHAR(36, collation="utf8mb4_0900_ai_ci"), "mysql"
+        ),
+        ForeignKey(
+            "road_corridors.road_id",
+            name="fk_road_segments_road_corridor",
+            ondelete="SET NULL",
+            onupdate="CASCADE",
+        ),
         nullable=True,
     )
     segment_key: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -541,3 +580,34 @@ class ImagePrivacyRecord(Base):
 # Attach MySQL-only SPATIAL INDEX creation hooks
 register_mysql_spatial_index(AdminRegion.__table__, "sx_admin_regions_geometry")
 register_mysql_spatial_index(RoadSegment.__table__, "sx_road_segments_geometry")
+
+
+def has_road_corridor_schema(session) -> bool:
+    """Return True only when both `road_corridors` and `road_segments.road_id` exist in the active DB."""
+    try:
+        bind = session.get_bind()
+        insp = sa_inspect(bind)
+        if not insp.has_table("road_corridors") or not insp.has_table("road_segments"):
+            return False
+        cols = {str(col.get("name", "")).lower() for col in insp.get_columns("road_segments")}
+        return "road_id" in cols
+    except Exception:
+        return False
+
+
+def road_segment_load_options(session) -> tuple:
+    """Defer `RoadSegment.road_id` on pre-015 schemas so segment queries never fail with unknown-column errors."""
+    if has_road_corridor_schema(session):
+        return ()
+    return (defer(RoadSegment.road_id),)
+
+
+def safe_segment_road_id(seg: RoadSegment) -> Optional[str]:
+    """Read `seg.road_id` without triggering lazy SQL on deferred pre-015 schemas."""
+    try:
+        state = sa_inspect(seg)
+        if "road_id" in state.unloaded:
+            return None
+        return getattr(seg, "road_id", None)
+    except Exception:
+        return None

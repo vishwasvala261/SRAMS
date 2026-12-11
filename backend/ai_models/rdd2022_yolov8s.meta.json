@@ -1,0 +1,12 @@
+{
+  "model_name": "rdd2022_yolov8s",
+  "source": "dronefreak/rdd2022-yolov8s",
+  "model_version": "yolov8s-rdd2022",
+  "imgsz": 640,
+  "names": {
+    "0": "longitudinal_crack",
+    "1": "transverse_crack",
+    "2": "alligator_crack",
+    "3": "pothole"
+  }
+}

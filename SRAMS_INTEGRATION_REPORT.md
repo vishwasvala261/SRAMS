@@ -29,7 +29,7 @@
 - **Selectively Merged:**
   - `package.json` (added `leaflet`, `leaflet.vectorgrid`, `react-leaflet`)
   - `backend/requirements.txt` (merged GIS dependencies)
-  - `backend/app/config.py` (added `auth_secret_key`, `auth_token_max_age_seconds` without B's hardcoded `D:\Siddhant_SY_VIT\...` path)
+  - `backend/app/config.py` (added `auth_secret_key`, `auth_token_max_age_seconds` without B's hardcoded `<WORKSPACE_ROOT>\...` path)
   - `backend/app/__init__.py` (registered `gis_routes.bp`, `admin_engineer_routes.bp`, `AuthService`, `SlidingWindowRateLimiter` alongside A's `AuthenticationService`)
   - `src/App.jsx` (added `/gis` and `/gis/engineer-login` routes while preserving `/admin/inspections/:id` and `/engineer/inspections/:id`)
   - `src/services/authService.js` (preserved A's cookie+CSRF portal auth and re-exported `defaultAuthClient` methods for `/gis`)

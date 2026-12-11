@@ -4,11 +4,20 @@ import { AdminUiIcon, SramsLogoIcon } from '../../components/Icons.jsx';
 import { RouteLink } from '../../router.jsx';
 import {
   clearAuthSession,
+  fetchAuthenticatedAdmin,
+  getActiveCsrfToken,
   getStoredAuthToken,
   listCivilEngineers,
+  logoutAdministrator,
   logoutSession,
   verifyCurrentSession,
 } from '../../services/authService.js';
+import {
+  fetchAuthenticatedEngineer,
+  getActiveEngineerCsrfToken,
+  logoutEngineer,
+} from '../../services/engineerAuthService.js';
+import { fetchDepartmentEngineers } from '../../services/engineerService.js';
 import '../../../srams-gis/react/styles.css';
 import { SramsGisWorkspace } from '../../../srams-gis/react/index.js';
 
@@ -26,20 +35,84 @@ export default function NationalGISPage() {
     setAllActiveRegions(regions);
   }, []);
 
+  const getUnifiedCsrfToken = useCallback(
+    () => getActiveCsrfToken() || getActiveEngineerCsrfToken(),
+    []
+  );
+
   useEffect(() => {
-    verifyCurrentSession()
-      .then((verified) => setAuthSession(verified))
-      .catch(() => setAuthSession(null));
+    let active = true;
+    (async () => {
+      const bearerSession = await verifyCurrentSession().catch(() => null);
+      if (bearerSession?.principal) {
+        if (active) setAuthSession(bearerSession);
+        return;
+      }
+      // Hydrate portal cookie sessions (/admin/login or /engineer/login) so staff auth is shared cleanly.
+      await Promise.all([
+        fetchAuthenticatedAdmin().catch(() => null),
+        fetchAuthenticatedEngineer().catch(() => null),
+      ]);
+      const res = await fetch('/api/v1/gis/principal', {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      }).catch(() => null);
+      if (!active) return;
+      if (res && res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body?.success && body?.data?.principal) {
+          setAuthSession({
+            token: null,
+            auth_transport: 'cookie_session',
+            principal: body.data.principal,
+          });
+          return;
+        }
+      }
+      setAuthSession(null);
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
     const p = authSession?.principal;
-    if (p?.department_id && p?.role_type !== 'civil_engineer') {
-      listCivilEngineers().then(setEngineers).catch(() => setEngineers([]));
-    } else {
+    if (!p?.department_id || p?.role_type === 'civil_engineer') {
       setEngineers([]);
+      return;
     }
-  }, [authSession?.principal]);
+    if (authSession?.auth_transport === 'cookie_session') {
+      fetchDepartmentEngineers()
+        .then((items) => {
+          setEngineers(
+            (Array.isArray(items) ? items : []).map((eng) => ({
+              ...eng,
+              engineer_code: eng.engineer_code || eng.engineer_id,
+            }))
+          );
+        })
+        .catch(() => setEngineers([]));
+      return;
+    }
+    listCivilEngineers().then(setEngineers).catch(() => setEngineers([]));
+  }, [authSession]);
+
+  const handleSignOut = async () => {
+    const roleType = authSession?.principal?.role_type;
+    if (authSession?.auth_transport === 'cookie_session') {
+      if (roleType === 'civil_engineer') {
+        await logoutEngineer().catch(() => {});
+      } else {
+        await logoutAdministrator().catch(() => {});
+      }
+    } else {
+      await logoutSession().catch(() => {});
+    }
+    clearAuthSession();
+    setAuthSession(null);
+  };
 
   return (
     <div className="app-shell gis-page-shell">
@@ -81,10 +154,7 @@ export default function NationalGISPage() {
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    onClick={async () => {
-                      await logoutSession();
-                      setAuthSession(null);
-                    }}
+                    onClick={handleSignOut}
                   >
                     Sign Out (
                     {authSession.principal.role_type === 'civil_engineer'
@@ -112,6 +182,8 @@ export default function NationalGISPage() {
             <SramsGisWorkspace
               apiBaseUrl="/api/v1"
               getAuthToken={getStoredAuthToken}
+              getCsrfToken={getUnifiedCsrfToken}
+              credentials="include"
               authPrincipal={authSession?.principal || null}
               assignedEngineers={engineers}
               onSessionExpired={handleSessionExpired}

@@ -94,7 +94,10 @@ def create_app(
     )
     notifications = NotificationService(database, clock=clock)
     assignments = AssignmentService(database, notifications, clock=clock)
-    road_lookup = RoadLookupService(api_base_url=config.road_lookup_api_url)
+    road_lookup = RoadLookupService(
+        api_base_url=config.road_lookup_api_url,
+        database=database,
+    )
     inspections = InspectionService(
         database,
         upload_dir=config.inspection_upload_dir,
@@ -107,9 +110,11 @@ def create_app(
     app.extensions["srams"] = {
         "config": config,
         "database": database,
+        "db": database,
         "directory": directory_service,
         "registration": registration,
         "authentication": authentication,
+        "auth": auth_service,
         "auth_service": auth_service,
         "rate_limiter": rate_limiter,
         "engineers": engineers,
@@ -119,6 +124,40 @@ def create_app(
         "notifications": notifications,
         "road_lookup": road_lookup,
     }
+
+    @app.before_request
+    def enforce_rate_limits():
+        if not config.rate_limit_enabled or app.config.get("TESTING"):
+            return None
+        if request.method != "POST":
+            return None
+        client_ip = (request.remote_addr or "unknown").split(",")[0].strip()
+        path = request.path
+        if path in {
+            "/api/departments/login",
+            "/api/engineers/login",
+            "/api/auth/login",
+            "/api/engineer/auth/login",
+        }:
+            allowed, retry_after = rate_limiter.check(f"auth:{client_ip}", limit=20, window_seconds=60)
+        elif path in {"/api/departments/register", "/api/v1/reports"}:
+            allowed, retry_after = rate_limiter.check(f"write:{path}:{client_ip}", limit=30, window_seconds=60)
+        else:
+            return None
+        if not allowed:
+            resp = jsonify(
+                {
+                    "success": False,
+                    "error": {
+                        "code": "RATE_LIMIT_EXCEEDED",
+                        "message": "Too many requests. Please wait before retrying.",
+                    },
+                }
+            )
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp
+        return None
 
     @app.after_request
     def apply_cors_headers(response):
@@ -130,9 +169,12 @@ def create_app(
                 "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             )
             response.headers["Access-Control-Allow-Headers"] = (
-                "Content-Type, Accept, X-CSRF-Token"
+                "Content-Type, Accept, Authorization, X-CSRF-Token"
             )
             response.headers["Vary"] = "Origin"
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         return response
 
     @app.errorhandler(413)

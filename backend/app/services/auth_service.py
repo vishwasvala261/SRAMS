@@ -15,13 +15,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, inspect as sa_inspect, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import Database
 from ..gis.boundaries import normalize_region_key
-from ..models import Administrator, CivilEngineer, Department, RevokedAuthToken
+from ..models import Administrator, CivilEngineer, Department, Engineer, RevokedAuthToken
 from ..models.gis import AdminRegion
 from ..utils.security import hash_password, verify_password
 from ..utils.validators import EMAIL_PATTERN, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
@@ -152,12 +152,19 @@ class AuthService:
     def _build_engineer_principal(
         self,
         dept: Department,
-        eng: CivilEngineer,
+        eng,
         gis_scope: Dict[str, object],
     ) -> Dict[str, object]:
         dept_allowed = list(gis_scope["authorized_region_ids"])
+        eng_code = getattr(eng, "engineer_code", None) or eng.engineer_id
+        designation = (
+            getattr(eng, "designation", None)
+            or getattr(eng, "other_qualification", None)
+            or getattr(eng, "qualification", None)
+            or "Municipal Civil Engineer"
+        )
         try:
-            configured = json.loads(eng.assigned_region_ids_json or "[]")
+            configured = json.loads(getattr(eng, "assigned_region_ids_json", "[]") or "[]")
             if isinstance(configured, list) and configured:
                 dept_set = set(dept_allowed)
                 effective_ids = [str(r) for r in configured if str(r) in dept_set]
@@ -169,11 +176,11 @@ class AuthService:
         return {
             "role_type": "civil_engineer",
             "engineer_id": eng.engineer_id,
-            "engineer_code": eng.engineer_code,
+            "engineer_code": eng_code,
             "full_name": eng.full_name,
             "email": eng.email,
-            "designation": eng.designation,
-            "role": eng.designation,
+            "designation": designation,
+            "role": designation,
             "department_id": dept.department_id,
             "department_name": dept.department_name,
             "state_code": dept.state_code,
@@ -271,14 +278,25 @@ class AuthService:
             )
 
         with self._db.session() as session:
-            eng = session.execute(
-                select(CivilEngineer).where(
-                    or_(
-                        CivilEngineer.engineer_code == identifier,
-                        CivilEngineer.email == identifier.lower(),
+            eng = None
+            if sa_inspect(session.get_bind()).has_table("civil_engineers"):
+                eng = session.execute(
+                    select(CivilEngineer).where(
+                        or_(
+                            CivilEngineer.engineer_code == identifier,
+                            CivilEngineer.email == identifier.lower(),
+                        )
                     )
-                )
-            ).scalar_one_or_none()
+                ).scalar_one_or_none()
+            if eng is None and sa_inspect(session.get_bind()).has_table("engineers"):
+                eng = session.execute(
+                    select(Engineer).where(
+                        or_(
+                            Engineer.engineer_id == identifier.upper(),
+                            Engineer.email == identifier.lower(),
+                        )
+                    )
+                ).scalar_one_or_none()
             dept = (
                 session.execute(
                     select(Department).where(Department.department_id == eng.department_id)
@@ -518,14 +536,25 @@ class AuthService:
             if role_type == "civil_engineer":
                 eng_id = str(claims.get("engineer_id", "")).strip()
                 dept_id = str(claims.get("department_id", "")).strip()
-                eng = session.execute(
-                    select(CivilEngineer).where(
-                        and_(
-                            CivilEngineer.engineer_id == eng_id,
-                            CivilEngineer.department_id == dept_id,
+                eng = None
+                if sa_inspect(session.get_bind()).has_table("civil_engineers"):
+                    eng = session.execute(
+                        select(CivilEngineer).where(
+                            and_(
+                                CivilEngineer.engineer_id == eng_id,
+                                CivilEngineer.department_id == dept_id,
+                            )
                         )
-                    )
-                ).scalar_one_or_none()
+                    ).scalar_one_or_none()
+                if eng is None and sa_inspect(session.get_bind()).has_table("engineers"):
+                    eng = session.execute(
+                        select(Engineer).where(
+                            and_(
+                                Engineer.engineer_id == eng_id,
+                                Engineer.department_id == dept_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
                 dept = (
                     session.execute(
                         select(Department).where(Department.department_id == dept_id)

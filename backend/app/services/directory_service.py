@@ -19,6 +19,7 @@ import os
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 import requests
@@ -253,6 +254,37 @@ class MaharashtraOfficialLgdProvider:
 
         return sorted(districts, key=lambda d: d["name"].lower())
 
+    def fetch_subdistricts(self, district_code: str) -> List[Dict[str, str]]:
+        """Fetch Maharashtra LGD talukas using the documented district POST endpoint."""
+        try:
+            resp = self.direct_session.post(
+                f"{self.base_url}/GetTalukasOfDistrict",
+                data={"distcode": str(district_code).strip()},
+                timeout=self.timeout,
+            )
+        except requests.RequestException as exc:
+            raise UpstreamDirectoryError(f"Maharashtra LGD talukas error: {exc}") from exc
+        if not resp.ok:
+            raise UpstreamDirectoryError(
+                f"Maharashtra LGD GetTalukasOfDistrict returned HTTP {resp.status_code}"
+            )
+        rows = resp.json()
+        if not isinstance(rows, list):
+            raise UpstreamDirectoryError("Unexpected payload from Maharashtra GetTalukasOfDistrict")
+
+        result = []
+        for row in rows:
+            parent = str(row.get("districtcode", "")).strip()
+            code = str(row.get("talukacode", row.get("subdistrictcode", ""))).strip()
+            name = str(
+                row.get("talukanameenglish", row.get("subdistrictnameenglish", ""))
+            ).strip()
+            if parent and parent != str(district_code).strip():
+                continue
+            if code and name:
+                result.append({"code": code, "name": name, "district_code": str(district_code).strip()})
+        return sorted(result, key=lambda item: item["name"].casefold())
+
     def fetch_district_bodies_grouped(
         self, district_code: str
     ) -> Dict[str, List[Dict[str, str]]]:
@@ -406,6 +438,57 @@ class OpenLgdDirectoryProvider:
 
         return sorted(blocks, key=lambda b: b["name"].lower())
 
+    def fetch_subdistricts(self, *, district_code: Optional[str] = None,
+                           state_code: Optional[str] = None) -> Tuple[List[Dict[str, str]], Dict[str, object]]:
+        """Fetch documented LGD subdistricts while retaining upstream provenance metadata."""
+        params = {}
+        if district_code:
+            params["district"] = str(district_code).strip()
+        if state_code:
+            params["state"] = str(state_code).strip()
+        try:
+            resp = self.session.get(
+                f"{self.base_url}/subdistricts", params=params, timeout=self.timeout
+            )
+        except requests.RequestException as exc:
+            raise UpstreamDirectoryError(f"Failed to connect to LGD subdistricts endpoint: {exc}") from exc
+        if not resp.ok:
+            raise UpstreamDirectoryError(
+                f"LGD subdistricts endpoint returned HTTP {resp.status_code}"
+            )
+        body = resp.json()
+        rows = body.get("data") if isinstance(body, dict) else body
+        if not isinstance(rows, list):
+            raise UpstreamDirectoryError("Unexpected response shape from LGD subdistricts endpoint")
+        items = []
+        for row in rows:
+            code = str(row.get("code", "")).strip()
+            name = str(row.get("name", "")).strip()
+            parent_code = str(row.get("district_code", row.get("districtCode", ""))).strip()
+            parent_name = str(row.get("district_name", row.get("districtName", ""))).strip()
+            parent_state = str(row.get("state_code", row.get("stateCode", ""))).strip()
+            # A state-level query must provide the parent district in each returned record.
+            if state_code and not district_code and not parent_code:
+                continue
+            if district_code:
+                if parent_code and parent_code != str(district_code).strip():
+                    continue
+                parent_code = str(district_code).strip()
+            if state_code and parent_state and parent_state != str(state_code).strip():
+                continue
+            if code and name and parent_code:
+                item = {"code": code, "name": name, "district_code": parent_code}
+                if parent_state:
+                    item["state_code"] = parent_state
+                if parent_name:
+                    item["district_name"] = parent_name
+                items.append(item)
+        items.sort(key=lambda item: (item["district_code"], item["name"].casefold(), item["code"]))
+        meta = body.get("meta", {}) if isinstance(body, dict) else {}
+        if not isinstance(meta, dict):
+            meta = {}
+        return items, meta
+
     def get_urban_local_bodies(self, district_code: str, category: str) -> List[Dict[str, str]]:
         district_entry = self._ulb_by_district.get(str(district_code).strip(), {})
         records = district_entry.get(category, [])
@@ -421,6 +504,7 @@ class LocationDirectoryService:
         ttl = int(os.environ.get("LGD_CACHE_TTL_SECONDS", "3600"))
         timeout = int(os.environ.get("LGD_HTTP_TIMEOUT_SECONDS", "8"))
         self.cache = TTLCache(default_ttl=ttl)
+        self._subdistrict_stale: Dict[str, Tuple[List[Dict[str, str]], Dict[str, object]]] = {}
 
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         ulb_index_path = os.path.join(base_dir, "data", "lgd_ulb_index.json")
@@ -510,6 +594,79 @@ class LocationDirectoryService:
             )
             fallback = get_fallback_districts(clean_state)
             return {"items": fallback, "meta": {"source": "fallback", "cached": False}}
+
+    def get_subdistricts(
+        self, *, district_id: Optional[str] = None, state_id: Optional[str] = None
+    ) -> Dict[str, object]:
+        """Return subdistricts/talukas under their explicit LGD parent district."""
+        clean_district = str(district_id or "").strip()
+        clean_state = str(state_id or "").strip()
+        if not clean_district and not clean_state:
+            raise ValueError("Specify district_id, state_id, or both.")
+        cache_key = f"subdistricts:state:{clean_state}:district:{clean_district}"
+        cached = self.cache.get(cache_key)
+        if cached is not None:
+            return {"items": cached[0], "meta": {**cached[1], "cached": True}}
+
+        if clean_district and clean_state == "27" and not self.napix_provider:
+            try:
+                items = self.mh_provider.fetch_subdistricts(clean_district)
+                if items:
+                    for item in items:
+                        item["state_code"] = clean_state
+                    meta = {
+                        "source": "maharashtra_official_lgd",
+                        "source_url": f"{self.mh_provider.base_url}/GetTalukasOfDistrict",
+                        "cached": False,
+                        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                        "source_document_date": "2022-10-10",
+                        "transport_security": "HTTP endpoint; no credentials or personal data sent",
+                    }
+                    self.cache.set(cache_key, (items, meta))
+                    self._subdistrict_stale[cache_key] = (items, meta)
+                    return {"items": items, "meta": meta}
+            except Exception as exc:
+                logger.info("Maharashtra LGD talukas unavailable (%s); trying national LGD index", exc)
+
+        try:
+            items, upstream_meta = self.open_provider.fetch_subdistricts(
+                district_code=clean_district or None,
+                state_code=clean_state or None,
+            )
+            meta = {
+                "source": "india_lgd_index_mirror",
+                "source_url": f"{self.open_provider.base_url}/subdistricts",
+                "dataset_source": (upstream_meta.get("attribution") or {}).get("source")
+                if isinstance(upstream_meta.get("attribution"), dict)
+                else "Ministry of Panchayati Raj — LGD (mirror attribution)",
+                "license": (upstream_meta.get("attribution") or {}).get("license")
+                if isinstance(upstream_meta.get("attribution"), dict)
+                else "GODL-India (as reported by source)",
+                "source_date": upstream_meta.get("source_date"),
+                "ingested_at": upstream_meta.get("ingested_at"),
+                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "cached": False,
+            }
+            self.cache.set(cache_key, (items, meta))
+            self._subdistrict_stale[cache_key] = (items, meta)
+            return {"items": items, "meta": meta}
+        except Exception as exc:
+            logger.warning("Upstream subdistrict lookup failed: %s", exc)
+            stale = self._subdistrict_stale.get(cache_key)
+            if stale:
+                return {
+                    "items": stale[0],
+                    "meta": {**stale[1], "cached": True, "stale": True},
+                }
+            return {
+                "items": [],
+                "meta": {
+                    "source": "unavailable",
+                    "source_url": f"{self.open_provider.base_url}/subdistricts",
+                    "cached": False,
+                    "stale": False,
+                },
+            }
 
     def _resolve_district_name(self, state_id: Optional[str], district_id: str) -> str:
         clean_dist = str(district_id).strip()

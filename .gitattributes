@@ -1,0 +1,18 @@
+* text=auto
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.sh text eol=lf
+*.sql text eol=lf
+*.json text eol=lf
+*.geojson text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.jar binary
+*.apk binary
+*.pt binary
+*.onnx binary
+*.pbf binary

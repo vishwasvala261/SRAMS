@@ -1,8 +1,9 @@
 $ErrorActionPreference = "Stop"
 
 $kotlinc = Get-Command kotlinc -ErrorAction SilentlyContinue
+$wrapperPath = Join-Path $PSScriptRoot '..\kotlin\gradlew.bat'
 $gradleCmd = Get-Command gradle -ErrorAction SilentlyContinue
-$gradlePath = if ($gradleCmd) { $gradleCmd.Source } else { $null }
+$gradlePath = if (Test-Path $wrapperPath) { $wrapperPath } elseif ($gradleCmd) { $gradleCmd.Source } else { $null }
 
 if (-not $gradlePath) {
     $cachedGradle = Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists" -Recurse -Filter "gradle.bat" -ErrorAction SilentlyContinue |
@@ -13,10 +14,12 @@ if (-not $gradlePath) {
     }
 }
 
-$jdk17 = "C:\Program Files\Microsoft\jdk-17.0.20.101-hotspot"
-if (Test-Path "$jdk17\bin\java.exe") {
-    $env:JAVA_HOME = $jdk17
-    $env:PATH = "$jdk17\bin;$env:PATH"
+if (-not $env:JAVA_HOME) {
+    $javaCmd = Get-Command java -ErrorAction SilentlyContinue
+    if ($javaCmd) {
+        $javaBin = Split-Path -Parent $javaCmd.Source
+        $env:JAVA_HOME = Split-Path -Parent $javaBin
+    }
 }
 
 $sdk = $env:ANDROID_HOME
@@ -35,11 +38,6 @@ if ($gradlePath) {
             "--no-daemon",
             "-Dkotlin.compiler.execution.strategy=in-process"
         )
-        if ($env:JAVA_HOME) {
-            $gradleArgs += "-Dorg.gradle.java.home=$($env:JAVA_HOME)"
-            $gradleArgs += "-Porg.gradle.java.installations.auto-detect=false"
-            $gradleArgs += "-Porg.gradle.java.installations.paths=$($env:JAVA_HOME)"
-        }
         & $gradlePath @gradleArgs
         exit $LASTEXITCODE
     } finally {

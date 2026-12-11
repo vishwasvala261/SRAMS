@@ -38,12 +38,22 @@ import {
   updateRoadMaintenance
 } from '../services/gisService.js';
 import { AUTH_ROLE_CAPABILITIES } from '../services/authService.js';
+import { normalizeDashboardPriority } from '../components/admin/dashboard/priorityConfig.js';
 
 test('GIS condition palette matches agreed 4-state colors', () => {
   assert.equal(CONDITION_COLORS.green, '#16A34A');
   assert.equal(CONDITION_COLORS.yellow, '#EAB308');
   assert.equal(CONDITION_COLORS.red, '#DC2626');
   assert.equal(CONDITION_COLORS.grey, '#6B7280');
+});
+
+test('Dashboard keeps missing and unassessed priorities neutral instead of calling them low', () => {
+  assert.equal(normalizeDashboardPriority(null), 'Unassessed');
+  assert.equal(normalizeDashboardPriority('unassessed'), 'Unassessed');
+  assert.equal(normalizeDashboardPriority('critical'), 'immediate');
+  assert.equal(normalizeDashboardPriority('medium'), 'moderate');
+  assert.equal(normalizeDashboardPriority('low'), 'low');
+  assert.equal(normalizeDashboardPriority('pending_review'), 'pending_review');
 });
 
 test('India initial view and zoom-dependent weights/tiers are valid', () => {
@@ -282,4 +292,13 @@ test('RoleSection links Civil Engineer portal cleanly and staff/citizen GIS clie
 
   const natPage = fs.readFileSync(path.resolve(testDir, '../pages/gis/NationalGISPage.jsx'), 'utf8');
   assert.ok(natPage.includes('useCallback'), 'NationalGISPage must memoize callbacks to prevent GIS client churn');
+});
+
+test('Inspection Location Picker uses the authenticated OSM preview route and labels candidate quality', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const picker = fs.readFileSync(path.resolve(testDir, '../components/inspections/InspectionLocationPicker.jsx'), 'utf8');
+  assert.equal((picker.match(/\/api\/v1\/osm\/roads\/search/g) || []).length, 2);
+  assert.ok(!picker.includes('/api/v1/gis/osm/roads/search'));
+  assert.ok(picker.includes('Preview validation:'));
+  assert.ok(picker.includes('External roads are previews, not SRAMS assets.'));
 });

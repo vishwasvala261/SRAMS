@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `civil_engineers` (
   CONSTRAINT `fk_civil_engineers_dept`
     FOREIGN KEY (`department_id`) REFERENCES `departments` (`department_id`)
     ON DELETE RESTRICT ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `road_maintenance_actions` (
   `action_id` VARCHAR(36) NOT NULL,

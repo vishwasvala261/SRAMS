@@ -469,17 +469,54 @@ export interface MaintenanceQueueResponse {
   authorized_jurisdiction?: string | null;
 }
 
+export interface AiDetectionItem {
+  detection_id?: string;
+  damage_type: string;
+  severity: string;
+  confidence: number;
+  bounding_box?: Record<string, unknown> | string | null;
+  model_version: string;
+  created_at?: string | null;
+}
+
+export interface RhiFactorItem {
+  key: string;
+  label: string;
+  raw_value: string | number;
+  weight: number;
+  impact: number;
+  data_status: string;
+}
+
+export interface RhiBreakdown {
+  algorithm_version: string;
+  rhi_score: number | null;
+  rhi_grade: string;
+  condition: RoadCondition;
+  assessment_status: string;
+  priority_score: number | null;
+  maintenance_priority: MaintenancePriority;
+  evidence_classification: string;
+  verified_by_engineer: boolean;
+  ai_detection_count: number;
+  citizen_report_count: number;
+  unique_damage_groups: number;
+  factors: RhiFactorItem[];
+}
+
 export interface RoadSegmentDetailResponse {
   segment: RoadSegmentFeature;
   assessments: RoadAssessmentItem[];
   sources: RoadSegmentSourceItem[];
   maintenance_actions?: MaintenanceActionItem[];
+  rhi?: RhiBreakdown;
 }
 
 export interface CitizenReportSubmitResponse {
   report_id: string;
   segment_id: string | null;
   matching_status: string;
+  processing_status?: string;
   match_distance_m: number | null;
   issue_type?: CitizenIssueType | string;
   duplicate_group_id: string;
@@ -488,6 +525,11 @@ export interface CitizenReportSubmitResponse {
   faces_detected?: number;
   plates_detected?: number;
   processed_image_storage_key: string | null;
+  ai_status?: string;
+  ai_backend?: string | null;
+  ai_model_version?: string;
+  ai_inference_ms?: number;
+  ai_detections?: AiDetectionItem[];
 }
 
 export interface CivilEngineerAccount {
@@ -530,6 +572,7 @@ export interface CitizenReportItem {
   longitude: number;
   location_accuracy_m: number | null;
   issue_type?: CitizenIssueType | string | null;
+  ai_detections?: AiDetectionItem[];
   description?: string | null;
   matching_status: string;
   processing_status: string;

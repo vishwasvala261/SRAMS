@@ -53,58 +53,7 @@ def _road_lookup():
 @require_admin_auth
 def lookup_road_by_id():
     road_id = request.args.get("road_id", "").strip()
-    db = current_app.extensions["srams"]["database"]
-    if db.is_configured and road_id:
-        from sqlalchemy import or_, select
-        from ..models import Department
-        from ..models.gis import RoadSegment
-        from ..services.auth_service import resolve_department_gis_scope
-
-        auth_user = g.admin_auth["user"]
-        with db.session() as session:
-            dept = session.execute(
-                select(Department).where(Department.department_id == auth_user["department_id"])
-            ).scalar_one_or_none()
-            gis_scope = resolve_department_gis_scope(session, dept) if dept else {}
-            allowed_ids = [str(r) for r in (gis_scope.get("authorized_region_ids") or []) if r]
-            if allowed_ids:
-                seg = session.execute(
-                    select(RoadSegment).where(
-                        RoadSegment.active.is_(True),
-                        or_(
-                            RoadSegment.segment_key == road_id,
-                            RoadSegment.road_ref == road_id,
-                            RoadSegment.segment_id == road_id,
-                        ),
-                        or_(
-                            RoadSegment.country_region_id.in_(allowed_ids),
-                            RoadSegment.state_region_id.in_(allowed_ids),
-                            RoadSegment.district_region_id.in_(allowed_ids),
-                            RoadSegment.subdistrict_region_id.in_(allowed_ids),
-                            RoadSegment.municipality_region_id.in_(allowed_ids),
-                        ),
-                    )
-                ).scalar_one_or_none()
-                if seg is not None:
-                    return _json_no_store(
-                        {
-                            "success": True,
-                            "available": True,
-                            "found": True,
-                            "source": "gis",
-                            "segment_id": str(seg.segment_id),
-                            "location": seg.road_name or seg.road_ref or seg.segment_key,
-                            "condition": seg.condition,
-                            "maintenance_priority": seg.maintenance_priority,
-                        },
-                        status=200,
-                    )
-            return _json_no_store(
-                {"success": True, "available": True, "found": False, "source": "manual"},
-                status=200,
-            )
-
-    result = _road_lookup().lookup_road(road_id)
+    result = _road_lookup().lookup_road(road_id, auth_user=g.admin_auth["user"])
     return _json_no_store({"success": True, **result}, status=200)
 
 

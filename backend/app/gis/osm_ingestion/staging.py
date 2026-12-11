@@ -9,7 +9,8 @@ mirroring `backend/migrations/008_osm_ingestion_staging.sql`.
 from datetime import datetime, timezone
 from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
-from sqlalchemy import BigInteger, DateTime, Float, ForeignKeyConstraint, Index, Integer, String, Text, create_engine, func, select
+from sqlalchemy import BigInteger, DateTime, Double, ForeignKeyConstraint, Index, Integer, String, Text, create_engine, func, select
+from sqlalchemy.dialects.mysql import LONGTEXT as MySQLLONGTEXT
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from .grid import GridCell
@@ -26,13 +27,14 @@ class StagingBase(DeclarativeBase):
 
 class StagedIngestionBatch(StagingBase):
     __tablename__ = "osm_ingestion_batches"
+    __table_args__ = {"mysql_charset": "utf8mb4", "mysql_engine": "InnoDB"}
 
     batch_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     import_batch_id: Mapped[str] = mapped_column(String(36), nullable=False)
     provider: Mapped[str] = mapped_column(String(32), nullable=False, default="ohsome_v2")
     snapshot_timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
     highway_filter: Mapped[str] = mapped_column(Text, nullable=False)
-    grid_step_deg: Mapped[float] = mapped_column(Float, nullable=False)
+    grid_step_deg: Mapped[float] = mapped_column(Double, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="initialized")
     total_cells: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     completed_cells: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -48,16 +50,19 @@ class StagedIngestionBatch(StagingBase):
 
 class StagedIngestionCell(StagingBase):
     __tablename__ = "osm_ingestion_cells"
-    __table_args__ = (Index("ix_osm_ingestion_cells_status", "batch_key", "status"),)
+    __table_args__ = (
+        Index("ix_osm_ingestion_cells_status", "batch_key", "status"),
+        {"mysql_charset": "utf8mb4", "mysql_engine": "InnoDB"},
+    )
 
     batch_key: Mapped[str] = mapped_column(String(64), primary_key=True)
     cell_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     parent_cell_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     depth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    min_lon: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
-    min_lat: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
-    max_lon: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
-    max_lat: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
+    min_lon: Mapped[float] = mapped_column(Double, nullable=False)
+    min_lat: Mapped[float] = mapped_column(Double, nullable=False)
+    max_lon: Mapped[float] = mapped_column(Double, nullable=False)
+    max_lat: Mapped[float] = mapped_column(Double, nullable=False)
     state_hint: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
     extracted_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -75,6 +80,7 @@ class StagedOsmWay(StagingBase):
     __table_args__ = (
         Index("ix_osm_staged_ways_status", "batch_key", "validation_status", "promoted_at"),
         Index("ix_osm_staged_ways_highway", "batch_key", "highway"),
+        {"mysql_charset": "utf8mb4", "mysql_engine": "InnoDB"},
     )
 
     batch_key: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -88,12 +94,16 @@ class StagedOsmWay(StagingBase):
     network_layer: Mapped[str] = mapped_column(String(24), nullable=False)
     validation_status: Mapped[str] = mapped_column(String(24), nullable=False, default="valid")
     rejection_reason: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
-    wkt_geometry: Mapped[str] = mapped_column(Text, nullable=False)
-    min_lon: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
-    min_lat: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
-    max_lon: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
-    max_lat: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
-    raw_tags_json: Mapped[str] = mapped_column(Text, nullable=False)
+    wkt_geometry: Mapped[str] = mapped_column(
+        Text().with_variant(MySQLLONGTEXT(), "mysql"), nullable=False
+    )
+    min_lon: Mapped[float] = mapped_column(Double, nullable=False)
+    min_lat: Mapped[float] = mapped_column(Double, nullable=False)
+    max_lon: Mapped[float] = mapped_column(Double, nullable=False)
+    max_lat: Mapped[float] = mapped_column(Double, nullable=False)
+    raw_tags_json: Mapped[str] = mapped_column(
+        Text().with_variant(MySQLLONGTEXT(), "mysql"), nullable=False
+    )
     promoted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
@@ -101,6 +111,9 @@ class StagingStore:
     """Thread-safe repository over an isolated staging database (SQLite or MySQL)."""
 
     def __init__(self, db_url: str):
+        from ...schema_safety import require_schema_bootstrap_enabled
+
+        require_schema_bootstrap_enabled("OSM staging schema initialization")
         self.db_url = db_url
         self.engine = create_engine(db_url, future=True)
         self._Session = sessionmaker(bind=self.engine, future=True)

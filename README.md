@@ -1,172 +1,125 @@
 # SRAMS — Smart Road Asset & Maintenance Management System
 
-SRAMS is a full-stack road infrastructure inspection, GIS mapping, and maintenance management platform built with React/Vite, Flask, SQLAlchemy/MySQL, Leaflet/MVT vector tiles, and an Android GIS/reporting module.
+SRAMS combines a municipal road inventory, citizen damage reports, engineer inspections, maintenance tracking, GIS maps, and optional AI-assisted damage detection.
 
----
+## What is included
 
-## 1. Architecture & Modules
+- Flask API for department/admin/engineer workflows, citizen reports, assignments, inspections, GIS search, road segments, vector tiles, and assessments.
+- React/Vite web application for public, administrative, and engineer workflows.
+- Shared GIS TypeScript/React components and Kotlin SDK.
+- Android citizen reporting source under srams-gis/android-app.
+- MySQL migration SQL 001 through 017, backend tests, frontend tests, GIS pilot data, and handover evidence.
 
-- **Frontend (`src/`)**: React 18 + Vite 6 SPA with Public Homepage, Administration Portal (`/admin/*`), and Civil Engineer Portal (`/engineer/*`).
-- **Backend (`backend/`)**: Flask REST API with SQLAlchemy 2.x, MySQL (local or Aiven Cloud MySQL with SSL), cookie + CSRF session authentication for Admin and Engineer portals, and GIS vector tile serving.
-- **GIS (`backend/app/gis/`, `srams-gis/`)**: Mapbox Vector Tiles (MVT) generation, road corridor search, assessment & duplicate report matching, and pilot GeoJSON/CSV road datasets.
-- **Android (`srams-gis/android-app/`, `srams-gis/kotlin/`)**: Kotlin Android application and GIS SDK module (`com.srams.android`, `com.srams.gis`).
+The frontend is at the repository root; there is no separate frontend directory.
 
----
+## Repository layout
 
-## 2. Technology Stack
+    backend/              Flask application, migrations, tests, GIS and AI services
+    src/                  React pages and components
+    public/               Static frontend assets
+    srams-gis/             Shared GIS modules, Kotlin SDK, Android app
+    scripts/               Setup, start, stop and verification scripts
+    CODEX_HANDOVER/        Audits and implementation reports
+    backend/app/gis/data/  Pune pilot and local directory data
+    backend/ai_models/     Metadata and model setup notes; weights are not bundled
 
-- **Frontend**: React 18.3, Vite 6.0, Bootstrap 5.3, Leaflet 1.9, `leaflet.vectorgrid`, `react-leaflet`
-- **Backend**: Python 3.11+, Flask, SQLAlchemy 2.x, PyMySQL, Mapbox Vector Tile, Shapely, Pillow
-- **Database**: MySQL 8.0+ (local or Aiven Cloud MySQL with SSL)
-- **Android**: Kotlin, Gradle (Kotlin DSL)
+## Tested toolchain and prerequisites
 
----
+This release was assembled on Windows with Python 3.14.3, Node.js 24.19.0, npm 11.17.0, JDK 17.0.20, and Gradle 9.2.0 for the Kotlin SDK. The backend and frontend need Windows, PowerShell 5.1+, Python 3.14.x, Node.js 20+ and npm. Android builds additionally require JDK 17, Android SDK Platform 35 and Build Tools 35.0.0.
 
-## 3. Repository Structure
+The Android SDK was not installed during release validation, so no APK build is claimed. Android/Kotlin sources and Gradle wrapper configuration are included; see the Android section.
 
-```text
-SRAMS-main/
-├── backend/
-│   ├── app/
-│   │   ├── gis/            # GIS importer, MVT service, search normalizer, assessment
-│   │   ├── models/         # SQLAlchemy models (department, admin, engineer, inspection, gis)
-│   │   ├── routes/         # Flask blueprints (auth, departments, engineer, inspection, gis, etc.)
-│   │   ├── services/       # Business logic services
-│   │   ├── utils/          # Session manager, security, helpers
-│   │   ├── config.py       # Env-driven configuration (MySQL, SSL, CORS, upload limits)
-│   │   └── database.py     # SQLAlchemy engine & session factory
-│   ├── migrations/         # Ordered SQL migrations (001 through 015)
-│   ├── tests/              # Pytest suite
-│   ├── .env.example        # Environment variable template
-│   ├── init_db.py          # Database initialization & migration runner
-│   ├── requirements.txt    # Python dependencies
-│   └── run.py              # Flask development server entrypoint
-├── src/
-│   ├── components/         # Shared, admin, engineer, and inspection UI components
-│   ├── context/            # AuthContext
-│   ├── pages/              # HomePage, Admin*, Engineer* pages
-│   ├── services/           # API client modules (authService, inspectionService, gisService, etc.)
-│   └── utils/              # Navigation and road search helpers
-├── srams-gis/
-│   ├── android-app/        # Android citizen reporting app (Kotlin/Gradle)
-│   ├── kotlin/             # Shared Kotlin GIS SDK
-│   ├── core/               # TypeScript GIS client
-│   └── react/              # React GIS components
-├── package.json            # Frontend dependencies & scripts
-├── vite.config.js          # Vite configuration
-└── README.md               # This file
-```
+## Download and install
 
----
+For a ZIP download, use the Code menu on the new-main branch and extract it. From the extracted repository root, run:
 
-## 4. Prerequisites
+    powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 
-- **Node.js** 18+ and **npm**
-- **Python** 3.11+ and **pip**
-- **MySQL** 8.0+ (local instance or Aiven Cloud MySQL)
-- **Android Studio / JDK 17+** (only required for `srams-gis/android-app` and `srams-gis/kotlin`)
+The setup script checks Windows, PowerShell, Python, Node/npm, disk space, Java and Android SDK; creates a local .venv; installs backend requirements and frontend packages from package-lock.json; creates local storage folders; creates .env from .env.example only if it does not exist; builds the frontend; and runs non-database verification.
 
----
+For optional Playwright browser tests:
 
-## 5. Getting Started (For New Teammates)
+    powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -InstallPlaywrightBrowser
 
-### 1. Clone the repository
-```bash
-git clone https://github.com/vishwasvala261/SRAMS.git
-cd SRAMS
-```
+Setup never runs a database migration, creates production tables, imports OSM data, or downloads model weights. It does not overwrite an existing .env.
 
-### 2. Backend Setup
-```bash
-cd backend
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-# source .venv/bin/activate
+## Configure the database
 
-pip install -r requirements.txt
-```
+Edit the root .env created by setup. Set either DATABASE_URL or DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD. MySQL requires DB_SSL_CA to point to a valid CA certificate file. The backend enforces certificate and hostname verification. Obtain the certificate from your database provider; the release does not contain a personal certificate or credentials.
 
-### 3. Configure Environment Variables
-Copy `backend/.env.example` to `backend/.env` and fill in your values (never commit `backend/.env` or `ca.pem`):
-```bash
-cp .env.example .env
-```
-Key variables in `backend/.env`:
-- `SECRET_KEY`: Generate with `python -c "import secrets; print(secrets.token_hex(32))"`
-- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`: MySQL connection details (`srams_db`).
-- `DB_SSL_CA`: Path to your Aiven `ca.pem` certificate if using Aiven MySQL SSL (keep `ca.pem` untracked).
-- `CORS_ALLOWED_ORIGINS`: Comma-separated extra origins if needed (default allows `http://localhost:5173` and `http://127.0.0.1:5173`).
+The application does not silently fall back to local MySQL. Leave DB fields blank until you have chosen a database. For a local SQLite test, use an explicit SQLite DATABASE_URL; spatial GIS functionality requires MySQL spatial support.
 
-### 4. Initialize the Database
-```bash
-cd backend
-python init_db.py
-```
+SRAMS_AUTO_SCHEMA_BOOTSTRAP=0 and DB_MIGRATION_ENABLED=false are the defaults. Startup performs only a read-only SELECT 1 database connectivity check. It does not apply migrations. Review and back up a database before applying the numbered SQL files under backend/migrations.
 
-### 5. Start the Backend Server
-```bash
-cd backend
-python run.py
-```
-The Flask API runs at `http://127.0.0.1:5000` by default.
+## Start and stop
 
-### 6. Frontend Setup & Startup
-From the repository root:
-```bash
-npm install
-npm run dev
-```
-The Vite dev server runs at `http://localhost:5173`.
+After filling the database settings in .env:
 
-To build for production:
-```bash
-npm run build
-```
+    powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
 
----
+The launcher checks dependencies, the configured database, TLS settings, and local ports. It starts Flask and the Vite development server on loopback, then reports ready only after both health checks pass.
 
-## 6. GIS & Map Configuration
+    powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
 
-- Vector tiles and road search endpoints are served by `backend/app/routes/gis_routes.py`.
-- Pilot road datasets are included under `backend/app/gis/data/pilot/`.
-- Frontend map components use Leaflet (`leaflet`, `leaflet.vectorgrid`, `react-leaflet`) in `src/components/admin/dashboard/DashboardMapWorkspace.jsx` and `srams-gis/`.
+The stop script terminates only the Python and Node processes recorded by the SRAMS launcher and verifies their project path and start time.
 
----
+## Frontend
 
-## 7. Android Application Setup
+Install and build:
 
-- Android source code is located in `srams-gis/android-app/` with shared GIS contracts in `srams-gis/kotlin/`.
-- Open `srams-gis/android-app` in Android Studio, configure your local `API_BASE_URL` to point to your Flask backend (e.g., `http://10.0.2.2:5000` for Android Emulator), and sync Gradle.
+    npm ci
+    npm run build
 
----
+For local development, scripts/start.ps1 runs the Vite server at http://127.0.0.1:5173 and Flask at http://127.0.0.1:5000. MapTiler tiles need a user-owned VITE_MAPTILER_API_KEY. Restrict provider keys to the required origins.
 
-## 8. AI / YOLO Integration Status
+## Backend and tests
 
-- No trained YOLO model weights (`.pt` / `.onnx`) or inference pipeline are stored in this repository.
-- Any future AI/YOLO model weights must be distributed separately (e.g., via Git LFS or external artifact storage) and configured via environment variables.
+Setup installs backend dependencies into .venv. Run the backend suite:
 
----
+    .\.venv\Scripts\python.exe -m pytest backend\tests -q -W ignore::DeprecationWarning
 
-## 9. Testing
+Run JavaScript tests:
 
-### Backend
-```bash
-cd backend
-python -m pytest -q
-```
-*(Note: `tests/test_osm_ingestion.py` and `tests/test_security_and_workflows.py` require `pyarrow`.)*
+    node --test srams-gis\tests\contracts.test.mjs srams-gis\tests\core.test.mjs srams-gis\tests\react.test.mjs tests\roadSearch.test.mjs src\__tests__\gisFrontend.test.mjs
 
-### Frontend
-```bash
-npm run build
-```
+The isolated E2E backend runner uses a temporary SQLite database. Do not point its test-only variables at a production database.
 
----
+## GIS and OSM
 
-## 10. Common Setup Issues
+The included Pune boundary and southern Pune candidate inventory are pilot/reference data, not a complete authoritative municipal asset register. OSM-derived road records carry OpenStreetMap attribution and ODbL obligations; see THIRD_PARTY_NOTICES.md. No OSM/Overpass requests, bulk data downloads, imports, or database backfills happen during setup or startup.
 
-- **MySQL SSL errors with Aiven**: Ensure `DB_SSL_CA` in `backend/.env` points to your local `ca.pem` file.
-- **CORS errors**: Verify `CORS_ALLOWED_ORIGINS` in `backend/.env` includes your frontend origin (`http://localhost:5173`).
-- **Missing `pyarrow` in pytest**: Install `pyarrow` or ignore OSM ingestion tests when running locally.
+Optional external service configuration uses OHSOME_API_URL / OHSOME_API_KEY and GIS_OSM_HOSTED_BASE_URL / GIS_OSM_HOSTED_API_KEY. Keep provider keys server-side. No real key is included. Do not enable public Overpass fallback for production.
+
+## AI model
+
+Model weights and the RDD showcase image are excluded from this release because the project license and image redistribution terms have not been resolved. No dummy model is included and setup does not download one. The model card and user-supplied asset requirements are documented in backend/ai_models/README.md. Without a compatible authorized model, AI inference reports unavailable; other application features remain usable.
+
+## Android and Kotlin
+
+Open srams-gis/android-app in Android Studio with JDK 17, Android SDK Platform 35, and Build Tools 35.0.0. The Android build command is:
+
+    .\srams-gis\android-app\gradlew.bat :app:assembleDebug
+
+The shared Kotlin SDK check is:
+
+    powershell -ExecutionPolicy Bypass -File .\srams-gis\scripts\verify-kotlin.ps1
+
+The Android app has not been built here because the Android SDK is unavailable. Set the app API base URL for the target backend before running on a device or emulator. Use 10.0.2.2:5000 from the Android emulator.
+
+## Security and license
+
+Never commit .env, credentials, CA/private keys, local database files, uploaded evidence, or user-supplied model files. Review .gitignore before adding local assets. No license has been selected for the SRAMS project; third-party notices are in THIRD_PARTY_NOTICES.md. Do not assume that project source is licensed for reuse.
+
+## Current limitations
+
+- No production database or database dump is included.
+- No live Aiven workflow was run during release validation.
+- Pune GIS data is a pilot; national road inventory requires a separately authorized import.
+- AI weights/sample image are not bundled.
+- Android source is included, but APK compilation needs Android SDK 35.
+- External MySQL, MapTiler, LGD, OHSOME, and hosted Overpass credentials are user supplied.
+- Setup and startup require a user-configured database for full API operation.
+
+## Credits
+
+See THIRD_PARTY_NOTICES.md for OpenStreetMap, Pune boundary, LGD, Ultralytics, RDD2022, Gradle, and dependency notices.

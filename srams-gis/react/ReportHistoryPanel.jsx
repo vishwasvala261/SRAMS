@@ -32,7 +32,7 @@ export default function ReportHistoryPanel({ reports = [], getPreviewUrl = null 
           <li key={r.report_id} className="gis-history-item">
             <div className="hit-top">
               <strong>
-                {r.issue_type ? `${r.issue_type.replace('_', ' ')} · ` : ''}
+                {r.issue_type ? `Citizen tag: ${r.issue_type.replace('_', ' ')} · ` : ''}
                 {r.report_id.slice(0, 8)}&hellip;
               </strong>
               <span>{r.matching_status}</span>
@@ -47,6 +47,20 @@ export default function ReportHistoryPanel({ reports = [], getPreviewUrl = null 
               {r.processed_image_storage_key && <span>Privacy-safe preview</span>}
               <span>{new Date(r.submitted_at).toLocaleString()}</span>
             </div>
+            {Array.isArray(r.ai_detections) && r.ai_detections.length > 0 && (
+              <div className="hit-meta" style={{ marginTop: '0.28rem', gap: '0.35rem', flexWrap: 'wrap' }}>
+                {r.ai_detections.map((det, idx) => (
+                  <span
+                    key={det.detection_id || `${r.report_id}-det-${idx}`}
+                    className="gis-pill"
+                    style={{ background: '#fff7ed', borderColor: '#fdba74', color: '#9a3412' }}
+                  >
+                    AI ({det.model_version}): {String(det.damage_type || '').replace('_', ' ')}{' '}
+                    {Math.round(Number(det.confidence || 0) * 100)}% ({det.severity})
+                  </span>
+                ))}
+              </div>
+            )}
             {r.description && (
               <p className="gis-muted-note" style={{ marginTop: '0.25rem' }}>
                 {r.description}

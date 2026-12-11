@@ -62,7 +62,12 @@ VALID_CONDITIONS = frozenset({CONDITION_GREEN, CONDITION_YELLOW, CONDITION_RED, 
 
 ASSESSMENT_UNVERIFIED = "unverified"
 ASSESSMENT_INSUFFICIENT = "insufficient_evidence"
+ASSESSMENT_AI_ESTIMATED = "ai_estimated"
 ASSESSMENT_VERIFIED = "verified"
+
+VALID_ASSESSMENT_STATUSES = frozenset(
+    {ASSESSMENT_UNVERIFIED, ASSESSMENT_INSUFFICIENT, ASSESSMENT_AI_ESTIMATED, ASSESSMENT_VERIFIED}
+)
 
 PRIORITY_UNASSESSED = "unassessed"
 PRIORITY_LOW = "low"
@@ -103,8 +108,18 @@ INDIA_CENTER = (22.3511, 78.6677)  # (lat, lon)
 INDIA_INITIAL_ZOOM = 5
 
 SEGMENTATION_METHOD_VERSION = "srams-seg-v1"
-ASSESSMENT_ALGORITHM_VERSION = "srams-rhi-v1"
+ASSESSMENT_ALGORITHM_VERSION = "srams-rhi-v2"
 PRIVACY_PROCESSOR_VERSION = "opencv-haar-plate-v2"
+AI_DAMAGE_MODEL_VERSION = "yolov8s-rdd2022"
+
+# Multi-factor Road Health Index (RHI v2) explicit normalized weights
+RHI_WEIGHTS = {
+    "defect_severity": 0.48,       # Deducted for verified defects / high-confidence AI detections
+    "evidence_density": 0.14,      # Unique issue clusters corroborating distress
+    "surface_vulnerability": 0.12, # Unpaved/gravel/cobble vs asphalt/concrete surface resilience
+    "road_importance": 0.16,       # Network hierarchy (motorway/primary > residential/service)
+    "maintenance_mitigation": 0.10,# Penalty for overdue maintenance vs recovery credit on completed work
+}
 
 
 def classify_network_layer(highway: str) -> str:

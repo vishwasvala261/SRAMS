@@ -414,14 +414,14 @@ def test_boundary_audit_india_rules():
     assert ar_err is None and ar_reg.verification_status == "clipped_border_closed"
 
 
-def test_mysql_tablespace_verifier_refuses_non_d_or_sqlite(database):
+def test_mysql_tablespace_verifier_requires_explicit_directory_and_mysql(database, tmp_path):
     from app.gis.mysql_tablespace import verify_mysql_external_tablespace
 
-    with pytest.raises(ValueError, match="D: directory"):
-        verify_mysql_external_tablespace(database, "C:/ProgramData/MySQL/Data")
+    with pytest.raises(RuntimeError, match="external tablespace directory is required"):
+        verify_mysql_external_tablespace(database)
 
     with pytest.raises(RuntimeError, match="Expected MySQL dialect"):
-        verify_mysql_external_tablespace(database, "D:/SRAMS_MYSQL_DATA")
+        verify_mysql_external_tablespace(database, str(tmp_path / "mysql-data"))
 
 
 def test_verified_pune_pmc_boundary_excludes_cantonments_and_pcmc():
@@ -552,23 +552,25 @@ def test_clipping_regional_import_stability_and_history_preservation(database, t
         assert s.scalar(select(func.count()).select_from(RoadAssessment)) == 1
 
 
-def test_mysql_migration_injects_d_data_directory_and_splits_statements():
+def test_mysql_migration_injects_configured_data_directory_and_splits_statements(tmp_path):
     from app.gis.migrate import MIGRATIONS_DIR, _inject_external_data_directory, _split_sql_statements
 
-    with open(os.path.join(MIGRATIONS_DIR, "002_national_gis_schema.sql"), "r", encoding="utf-8") as fh:
+    with open(os.path.join(MIGRATIONS_DIR, "009_national_gis_schema.sql"), "r", encoding="utf-8") as fh:
         sql_002 = fh.read()
-    with open(os.path.join(MIGRATIONS_DIR, "003_regional_activation.sql"), "r", encoding="utf-8") as fh:
+    with open(os.path.join(MIGRATIONS_DIR, "010_regional_activation.sql"), "r", encoding="utf-8") as fh:
         sql_003 = fh.read()
 
-    rewritten = _inject_external_data_directory(sql_002, "D:/SRAMS_MYSQL_DATA")
+    target_dir = tmp_path / "mysql-data"
+    rewritten = _inject_external_data_directory(sql_002, str(target_dir))
 
-    with pytest.raises(ValueError, match="D: directory"):
-        _inject_external_data_directory(sql_002, "C:/ProgramData/MySQL")
+    with pytest.raises(ValueError, match="absolute path"):
+        _inject_external_data_directory(sql_002, "relative/mysql-data")
 
     stmts_002 = _split_sql_statements(rewritten)
     stmts_003 = _split_sql_statements(sql_003)
     assert len(stmts_002) == 10
-    assert sum(1 for s in stmts_002 if "DATA DIRECTORY='D:/SRAMS_MYSQL_DATA'" in s) == 3
+    expected_dir = str(target_dir).replace(chr(92), "/")
+    assert sum(1 for s in stmts_002 if f"DATA DIRECTORY='{expected_dir}'" in s) == 3
     assert any("PREPARE stmt_act" in s for s in stmts_003)
     assert not any(s.upper().startswith("USE ") for s in stmts_002 + stmts_003)
 

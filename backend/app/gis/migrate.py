@@ -18,9 +18,11 @@ _EXTERNAL_TABLESPACE_TABLES = ("admin_regions", "road_segments", "road_segment_s
 
 def _inject_external_data_directory(sql_text: str, data_directory: str) -> str:
     """Attach `DATA DIRECTORY='<norm_dir>'` to large GIS tables in migration 002 DDL."""
-    norm_dir = os.path.abspath(data_directory).replace("\\", "/")
-    if not norm_dir.upper().startswith("D:/"):
-        raise ValueError(f"Expected a D: directory for external tablespaces, got: {norm_dir}")
+    expanded_dir = os.path.expanduser(data_directory)
+    if not os.path.isabs(expanded_dir):
+        raise ValueError("External tablespace directory must be an absolute path.")
+    norm_dir = os.path.abspath(expanded_dir).replace("\\", "/")
+    norm_dir = norm_dir.replace("'", "''")
 
     out = sql_text
     for tbl in _EXTERNAL_TABLESPACE_TABLES:
@@ -66,8 +68,8 @@ def apply_gis_mysql_migrations(
             "MySQL database is not configured in process env or external .env."
         )
 
-    sql_002_path = os.path.join(MIGRATIONS_DIR, "002_national_gis_schema.sql")
-    sql_003_path = os.path.join(MIGRATIONS_DIR, "003_regional_activation.sql")
+    sql_002_path = os.path.join(MIGRATIONS_DIR, "009_national_gis_schema.sql")
+    sql_003_path = os.path.join(MIGRATIONS_DIR, "010_regional_activation.sql")
     with open(sql_002_path, "r", encoding="utf-8") as fh:
         sql_002 = fh.read()
     with open(sql_003_path, "r", encoding="utf-8") as fh:

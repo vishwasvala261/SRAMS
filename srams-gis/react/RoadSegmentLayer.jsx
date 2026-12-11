@@ -29,10 +29,11 @@ export default function RoadSegmentLayer({
             properties: selectedRegionFeature,
           }}
           style={{
-            color: '#0f2942',
-            weight: 2.5,
-            fillColor: '#2a7b76',
-            fillOpacity: 0.06,
+            color: selectedRegionFeature.boundary_status === 'provider_unverified' ? '#64748b' : '#0f2942',
+            weight: selectedRegionFeature.boundary_status === 'provider_unverified' ? 2 : 2.5,
+            dashArray: selectedRegionFeature.boundary_status === 'provider_unverified' ? '6 5' : undefined,
+            fillColor: selectedRegionFeature.boundary_status === 'provider_unverified' ? '#94a3b8' : '#2a7b76',
+            fillOpacity: selectedRegionFeature.boundary_status === 'provider_unverified' ? 0.025 : 0.06,
           }}
         />
       )}
