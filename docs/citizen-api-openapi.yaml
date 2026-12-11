@@ -1,0 +1,365 @@
+openapi: 3.0.3
+info:
+  title: SRAMS Citizen API
+  version: "1.0.0"
+  description: >
+    Verified REST API for the SRAMS Citizen Android application. Uses server-side
+    cookie sessions (`srams_admin_session`, `csid` key) and `X-CSRF-Token` on
+    state-changing requests.
+servers:
+  - url: http://10.0.2.2:5000
+    description: Android Emulator (host loopback)
+  - url: http://127.0.0.1:5000
+    description: Local host
+paths:
+  /api/citizen/auth/register:
+    post:
+      summary: Register a new citizen account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name, email, mobile_number, password]
+              properties:
+                full_name: { type: string, minLength: 2, maxLength: 120 }
+                email: { type: string, format: email, maxLength: 254 }
+                mobile_number: { type: string, minLength: 7, maxLength: 20 }
+                password: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        "201": { description: Registered and session cookie established }
+        "400": { description: Validation error }
+        "409": { description: Email already registered }
+        "429": { description: Rate limit exceeded }
+  /api/citizen/auth/login:
+    post:
+      summary: Sign in with citizen email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, maxLength: 128 }
+      responses:
+        "200": { description: Signed in, session cookie set, csrf_token returned }
+        "401": { description: Invalid credentials }
+        "403": { description: Account disabled }
+        "429": { description: Rate limit exceeded }
+  /api/citizen/auth/me:
+    get:
+      summary: Verify active citizen session and retrieve csrf_token
+      responses:
+        "200": { description: Authenticated citizen session }
+        "401": { description: Missing, expired, or revoked session }
+  /api/citizen/auth/logout:
+    post:
+      summary: Sign out and revoke current citizen session
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Signed out }
+        "403": { description: Invalid or missing CSRF token }
+  /api/citizen/profile:
+    get:
+      summary: Get authenticated citizen profile
+      responses:
+        "200": { description: Citizen profile }
+        "401": { description: Unauthorized }
+    put:
+      summary: Update citizen name and mobile number
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [full_name, mobile_number]
+              properties:
+                full_name: { type: string, minLength: 2, maxLength: 120 }
+                mobile_number: { type: string, minLength: 7, maxLength: 20 }
+      responses:
+        "200": { description: Profile updated }
+        "400": { description: Validation error }
+        "401": { description: Unauthorized }
+        "403": { description: CSRF invalid }
+  /api/citizen/profile/password:
+    put:
+      summary: Update citizen password
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        "200": { description: Password updated }
+        "400": { description: Validation error }
+        "401": { description: Unauthorized }
+        "403": { description: CSRF invalid }
+  /api/citizen/profile/status:
+    patch:
+      summary: Set citizen account_status (ACTIVE or DISABLED)
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_status]
+              properties:
+                account_status: { type: string, enum: [ACTIVE, DISABLED] }
+      responses:
+        "200": { description: Status updated }
+        "400": { description: Validation error }
+        "401": { description: Unauthorized }
+        "403": { description: CSRF invalid }
+  /api/citizen/complaints:
+    post:
+      summary: Submit a road complaint with GPS coordinates and up to 10 photographs
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [title, description, latitude, longitude]
+              properties:
+                title: { type: string, minLength: 4, maxLength: 200 }
+                category:
+                  type: string
+                  enum: [pothole, crack, waterlogging, surface_damage, shoulder_erosion, drainage_blockage, signage_hazard, other]
+                description: { type: string, minLength: 10, maxLength: 2000 }
+                latitude: { type: number, minimum: -90, maximum: 90 }
+                longitude: { type: number, minimum: -180, maximum: 180 }
+                location_accuracy_m: { type: number, minimum: 0 }
+                photographs:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        "201": { description: Complaint submitted with GIS road match metadata }
+        "400": { description: Validation error or invalid image }
+        "401": { description: Unauthorized }
+        "403": { description: CSRF invalid }
+        "413": { description: Payload too large }
+    get:
+      summary: List complaints submitted by the authenticated citizen
+      parameters:
+        - in: query
+          name: status
+          required: false
+          schema:
+            type: string
+            enum: [SUBMITTED, UNDER_REVIEW, ASSIGNED, IN_PROGRESS, RESOLVED, REJECTED]
+      responses:
+        "200": { description: List of citizen complaints }
+        "401": { description: Unauthorized }
+  /api/citizen/complaints/{report_id}:
+    get:
+      summary: Get full complaint detail (including attachments, history, comments, AI detections)
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Complaint detail }
+        "401": { description: Unauthorized }
+        "403": { description: Forbidden }
+        "404": { description: Not found }
+  /api/citizen/complaints/{report_id}/attachments:
+    post:
+      summary: Upload additional photographs to an existing owned complaint
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                attachments:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        "200": { description: Updated complaint detail }
+        "400": { description: Validation error }
+        "401": { description: Unauthorized }
+        "403": { description: CSRF invalid or forbidden }
+        "404": { description: Not found }
+  /api/citizen/complaints/{report_id}/attachments/{attachment_id}:
+    get:
+      summary: Download a protected complaint photograph (owner only)
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema: { type: string }
+        - in: path
+          name: attachment_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Image binary stream }
+        "401": { description: Unauthorized }
+        "403": { description: Forbidden }
+        "404": { description: Not found }
+  /api/citizen/complaints/{report_id}/history:
+    get:
+      summary: Get complaint status history
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Status history list }
+  /api/citizen/complaints/{report_id}/comments:
+    get:
+      summary: List complaint comments
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Comment list }
+    post:
+      summary: Post a comment on an owned complaint
+      parameters:
+        - in: path
+          name: report_id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, minLength: 2, maxLength: 2000 }
+      responses:
+        "201": { description: Comment created }
+  /api/citizen/notifications:
+    get:
+      summary: List citizen notifications and unread count
+      responses:
+        "200": { description: Notification list }
+  /api/citizen/notifications/{notification_id}/read:
+    post:
+      summary: Mark a notification as read
+      parameters:
+        - in: path
+          name: notification_id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Marked read }
+  /api/citizen/notifications/read-all:
+    post:
+      summary: Mark all notifications as read
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: All marked read }
+  /api/locations/health:
+    get:
+      summary: Backend health check
+      responses:
+        "200": { description: Service healthy }
+  /api/locations/states:
+    get:
+      summary: List Indian states
+      responses:
+        "200": { description: State list }
+  /api/locations/districts:
+    get:
+      summary: List districts for a state
+      parameters:
+        - in: query
+          name: state_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: District list }
+  /api/locations/body-types:
+    get:
+      summary: List municipal governing body types
+      responses:
+        "200": { description: Body types list }
+  /api/locations/bodies:
+    get:
+      summary: List governing bodies for a district and body type
+      parameters:
+        - in: query
+          name: district_id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: type
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Governing body list }
+  /api/departments:
+    get:
+      summary: List active departments for a governing body
+      parameters:
+        - in: query
+          name: governing_body_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Active departments list }
