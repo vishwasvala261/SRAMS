@@ -1,0 +1,181 @@
+# AGENTS.md: SRAMS Citizen Android App
+
+You are building the Citizen Android App for SRAMS (Smart Road Asset Management System). This is an approved student major project. Developer: Sushant.
+
+## 0. Ground rules
+- Work only inside `citizen-android/`. Do not edit `backend/`, `src/`, `public/` or any website file. If a backend change seems necessary, stop and tell the developer.
+- Do not invent endpoints, field names, tables or status values. Use only what Section 5 marks as VERIFIED, or what the developer confirms.
+- Do not create a separate database. No SQLite for complaints or citizens. Complaint data lives in the shared MySQL database through the Flask backend.
+- Local storage (DataStore) is only for the session token, report drafts and temporary files.
+- No Aadhaar or PAN fields anywhere.
+- Never hardcode states, districts, corporations or departments. Fetch them from the backend.
+- Keep the project compiling after every change. After each file, explain what it does in 2 to 3 sentences.
+- One stage per session. Show a plan before writing code. Wait for approval.
+- If an endpoint needed by the current stage is missing, stop and report it. Do not mock it silently.
+
+## 1. Project context
+SRAMS has three interfaces on one platform:
+- Citizen Android App (this project, Sushant)
+- Administration Portal and Engineer Portal (website team, React + Vite, in the repo root)
+- Common Flask backend and shared MySQL database (`backend/`)
+
+Other teams: Siddhant (road data, GIS, map picker), Ved (AI damage model).
+
+Flow: citizen selects State, District, Corporation and an active department, reports a road problem with up to 3 photos, and the complaint is stored in MySQL. It appears in that department's Administration Portal. Status changes made by authorised staff appear in the Citizen App.
+
+## 2. Repository layout
+```
+SRAMS/
+  backend/              Flask backend (shared, read-only for you)
+  src/, public/         Website (read-only for you)
+  citizen-android/      THIS PROJECT (separate Gradle project)
+    AGENTS.md
+    docs/BACKEND_CONTRACT.md
+    app/, gradle/, build.gradle.kts, settings.gradle.kts
+```
+Work on branch `citizen-android`. Never commit to `main`.
+
+## 3. Scope
+IN: welcome, register, log in, logout, home, department selection, report wizard (photos, details, location, review, submit), success screen, My Complaints list and detail, profile.
+OUT: engineer and admin screens, AI analysis, GIS data, map picker implementation (Siddhant provides it), backend database design.
+
+## 4. Tech stack (fixed)
+- Kotlin, Jetpack Compose, Material 3, MVVM (ViewModel + StateFlow), Navigation Compose
+- Retrofit + OkHttp. One JSON library only: kotlinx.serialization (choose it, keep it)
+- DataStore for session token and drafts
+- Camera: TakePicture contract with FileProvider. Gallery: Photo Picker
+- Location: Google Play services FusedLocationProviderClient
+- Image display: Coil
+- minSdk 26, targetSdk latest stable from Android Studio
+- Map: integrate the map team's composable (osmdroid). Do not rebuild it.
+
+## 5. Backend facts (checked against the repository)
+
+### 5.1 VERIFIED: existing endpoints
+| Method | Path | Notes |
+|---|---|---|
+| POST | /api/auth/login | Admin and department login. Uses a browser session cookie and CSRF token. NOT for citizens. |
+| GET | /api/auth/me | Requires session cookie. |
+| POST | /api/auth/logout | Session cookie and CSRF. |
+| GET | /api/admin/portal | Admin only. |
+| POST | /api/departments/register | Registers department and administrators. Not a list endpoint. |
+| GET | /api/locations/health | Health check. |
+| GET | /api/locations/states | Use for Step 1 of department selection. |
+| GET | /api/locations/districts?state_id= | Use for Step 2. |
+| GET | /api/locations/body-types | Governing body types. |
+| GET | /api/locations/bodies?district_id=&type=&state_id= | Use for Step 3 (Corporation). Filter by the corporation type. |
+
+### 5.2 VERIFIED: database (MySQL `srams_db`)
+- departments (department_id, department_name, state, district, governing_body_id, governing_body_name, governing_body_type, status, password_hash, ...)
+- administrators
+- department_id_counters
+- admin_sessions
+
+### 5.3 MISSING (must be built by the backend team before Stages 5 and 6)
+- Citizen registration and login with bearer token response
+- citizens table
+- GET /api/departments?governing_body_id= returning active departments only (needed for Step 4)
+- complaints table and images storage
+- POST /api/citizen/reports (multipart)
+- GET /api/citizen/reports and GET /api/citizen/reports/{id}
+
+### 5.4 DECISION PENDING: citizen authentication
+Admin login uses cookies and CSRF. Android apps work better with a bearer token. Do not reuse the admin login for citizens. The contract in docs/BACKEND_CONTRACT.md is the proposal. Do not implement Stage 5 auth until the backend team confirms.
+
+## 6. Architecture
+```
+app/src/main/java/com/srams/citizen/
+  ui/theme/         colours, type, shapes, theme
+  ui/components/    cards, chips, buttons, empty/error/loading states
+  ui/screens/       welcome, auth, home, department, report, success, complaints, profile
+  navigation/       NavHost and routes
+  data/api/         Retrofit interface and DTOs
+  data/repo/        auth, location, department, report repositories
+  data/local/       session and draft storage
+  location/         device location wrapper
+  util/             image compression, validators, result wrapper
+  di/               manual AppContainer (no Hilt)
+```
+Screens call ViewModels only. ViewModels call repositories only. Map DTOs to UI models. Unknown status or enum values fall back safely and never crash.
+
+Base URL comes from `local.properties` (not committed) into BuildConfig. Emulator: `http://10.0.2.2:5000/`. Physical phone: laptop LAN IP. Cleartext HTTP allowed in debug only.
+
+## 7. Screens and flows
+Navigation: Welcome, then Log in or Register, then Home. Bottom bar on Home, My Complaints and Profile. The report flow is full-screen.
+
+1. Welcome: brand message, Log in, Create account.
+2. Register: name, email or phone, password, consent checkbox. Log in: email or phone and password. Inline validation.
+3. Home: greeting, large "Report a Road Problem" card, up to three recent complaints, count by status.
+4. Department selection (before the wizard):
+   - State (from backend), District (for state), Corporation (bodies of the corporation type, for district), Department (active departments for that body), Confirm.
+   - If no active department exists, show a clear message and block submission there.
+   - Citizens never type IDs.
+5. Report wizard:
+   - Step 1 Photos: camera or gallery, up to 3, previews with remove. Compress: longest side 1600 px, JPEG about quality 80, target under 2 MB. Strip EXIF except orientation. Tip: "Stand 2 to 3 metres away and include the whole damaged area."
+   - Step 2 Details: problem type (required), duration (required), description (optional, 300 characters max, counter).
+   - Step 3 Location: device GPS with permission explanation and denial fallback, then the map picker. Captures latitude, longitude, accuracy in metres, road ID if available. Valid without road ID.
+   - Step 4 Review: department, photos, type, duration, description, location. Each section editable. Contact sharing toggle, off by default. Submit with progress.
+   - Step 5 Success: confirmation, reference number, "View complaint" button.
+   - Draft saved after every change. Survives app closure, rotation and poor network.
+6. My Complaints: newest first. Reference, type, date, status. Pull to refresh. Empty state with call to action.
+7. Complaint detail: photos, details, status timeline, last updated.
+8. Profile: view and edit name and contact details. Logout clears the session.
+
+## 8. Enumerations
+Problem types: POTHOLE (Pothole), ROAD_CRACK (Road crack), UNEVEN_SURFACE (Uneven road surface), WATERLOGGING (Waterlogging), SUBSIDENCE (Road subsidence or sinking), OTHER (Other), NOT_SURE (Not sure).
+
+Durations: LESS_THAN_1_DAY (Less than 1 day), ONE_TO_SEVEN_DAYS (1 to 7 days), ONE_TO_FOUR_WEEKS (1 to 4 weeks), OVER_ONE_MONTH (More than 1 month), NOT_SURE (Not sure).
+
+Citizen statuses (read-only for citizens): SUBMITTED (Submitted), UNDER_ASSESSMENT (Under assessment), PRIORITY_QUEUE (Priority repair queue), ENGINEER_ASSIGNED (Engineer assigned), INSPECTION_SCHEDULED (Inspection scheduled), REPAIR_IN_PROGRESS (Repair in progress), RESOLVED (Resolved), NEEDS_MORE_INFO (More information needed), CLOSED (Closed). Unknown values display as "In progress".
+
+## 9. Map picker interface (Siddhant)
+```kotlin
+LocationPicker(onConfirm: (latitude: Double, longitude: Double, accuracyM: Float, roadId: String?) -> Unit)
+```
+The app must work when roadId is null.
+
+## 10. Non-functional requirements
+- Loading, empty, success and error states on every data screen.
+- Retry never creates duplicates: one report_uuid per draft, reused on every attempt.
+- Touch targets at least 48 dp. Text scales to 200 percent. Readable outdoors.
+- Colour is never the only status indicator.
+- Never log tokens, coordinates or contact details.
+- Delete temporary images after successful submission or draft discard.
+- Plain-language errors. No technical codes shown to citizens.
+
+## 11. Design direction
+Calm, modern, one primary action per screen, generous whitespace, large rounded cards, Material 3 icons. Primary civic teal #0E5A5E. Accent amber #F2A900 with dark text on it. Background #F6F7F4. Text #1A1F1E. Verify contrast. Motion 200 to 300 ms. Respect reduced motion.
+
+## 12. Build stages (commit and tag each: stage-1, stage-2 ...)
+1. Project setup: project created in `citizen-android/`, dependencies, folder structure, navigation skeleton, runs on emulator. No backend calls.
+2. UI: welcome, register and login, home, complaints, profile with sample data for layout only. All states on each screen.
+3. Department selection: State, District, Corporation from existing endpoints. Department list waits for the backend's new endpoint.
+4. Photos: camera, gallery, up to 3, preview, remove, compression, EXIF stripping. Local only.
+5. Report form: details, location picker, review, drafts.
+6. Backend integration: auth, department list, submit, list and detail. Blocked until Section 5.3 exists.
+7. Map integration: plug in the map picker.
+8. Testing: end-to-end on a physical Android phone.
+
+## 13. Working method
+- Start each session with `git pull` and by reading this file.
+- Plan first, then implement one feature at a time.
+- Summarise changed files for review before the next step.
+- If the same error fails twice after fixes, reduce scope and ask.
+- Never commit `local.properties`, `build/`, keys or secrets.
+
+## 14. Open decisions (ask the developer, do not decide alone)
+- Citizen auth method: bearer token from a new citizen login (recommended) or cookies
+- Exact names of the missing endpoints in 5.3
+- Whether submit returns road_id
+- Image limits (default JPEG, 2 MB, 3 photos)
+- Contact sharing default (default: off)
+
+## 15. Definition of done
+1. Citizen registers and logs in.
+2. Citizen selects State, District, Corporation and an active department from backend data.
+3. Citizen uploads up to 3 photos, describes the problem, and confirms location.
+4. The complaint is stored in the shared MySQL database, linked to the citizen and department, with a unique reference number.
+5. The citizen sees the complaint and its status in My Complaints.
+6. The complaint appears in the correct department's Administration Portal.
+7. Status changes made by staff appear in the Citizen App.
+8. The demo runs on a physical Android phone without critical errors.

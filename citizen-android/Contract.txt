@@ -1,0 +1,41 @@
+# Backend contract for the Citizen App (proposed, for backend team to confirm)
+
+## Already available (verified)
+- GET /api/locations/states
+- GET /api/locations/districts?state_id=
+- GET /api/locations/bodies?district_id=&type=&state_id=
+- GET /api/locations/body-types
+
+## Needed
+1. Citizen auth
+   - POST /api/citizen/auth/register  body: name, email, phone, password, consent_accepted
+   - POST /api/citizen/auth/login     body: email or phone, password
+     -> { "access_token": "...", "expires_in": 3600, "citizen": { "id", "name", "email", "phone" } }
+   - Header on protected calls: Authorization: Bearer <token>
+   - Passwords hashed. Tokens expire.
+   - Table citizens: id, name, email (unique), phone (unique), password_hash, created_at
+
+2. Departments for a corporation
+   - GET /api/departments?governing_body_id=
+     -> only status = active; fields: department_id, department_name, governing_body_id, public contact info
+
+3. Complaints
+   - POST /api/citizen/reports  (multipart/form-data)
+       part "metadata" (JSON): report_uuid, problem_type, problem_duration, description,
+                               latitude, longitude, location_accuracy_m, road_id (nullable),
+                               department_id, captured_at
+       part "images": 1 to 3 JPEG files
+     -> 201 new: { id, reference_number, status, submitted_at }
+     -> 200 if report_uuid already exists (return existing report, do not error)
+     -> citizen identity comes from the token only
+     -> department must be active, or return 400
+   - GET /api/citizen/reports           newest first, own reports only
+   - GET /api/citizen/reports/{id}      own report only, with status timeline
+   - Table complaints: id, reference_number (unique), report_uuid (unique), citizen_id (FK),
+     department_id (FK), road_id (nullable), latitude, longitude, location_accuracy_m,
+     problem_type, problem_duration, description, status, submitted_at
+   - Table complaint_images: id, complaint_id (FK), file_path, created_at
+
+4. Errors (all endpoints)
+   { "error": { "code": "VALIDATION_FAILED", "message": "...", "field": "..." } }
+   Codes: VALIDATION_FAILED (400), UNAUTHORIZED (401), NOT_FOUND (404), PAYLOAD_TOO_LARGE (413), SERVER_ERROR (500)

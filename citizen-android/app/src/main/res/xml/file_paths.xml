@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="camera_temp"
+        path="camera_temp/" />
+    <cache-path
+        name="report_photos"
+        path="report_photos/" />
+</paths>
