@@ -25,7 +25,7 @@ _BACKEND_ENV_PATH = Path(BACKEND_DIR) / ".env"
 # Load portable project-local files first. An external file is only loaded when
 # its path is explicitly supplied through SRAMS_ENV_FILE; no workstation path is
 # assumed. Existing process environment values always take precedence.
-for _env_path in (_LOCAL_ENV_PATH, _BACKEND_ENV_PATH):
+for _env_path in (_BACKEND_ENV_PATH, _LOCAL_ENV_PATH):
     if _env_path.is_file():
         load_dotenv(dotenv_path=_env_path, interpolate=False, override=False)
 

@@ -6,11 +6,6 @@ import '../../../srams-gis/react/styles.css';
 import { SramsGisWorkspace } from '../../../srams-gis/react/index.js';
 
 const MODULE_META = {
-  'road-assessment': {
-    activeItemId: 'assessment',
-    title: 'Road Condition & Damage Assessment GIS',
-    subtitle: 'Inspect jurisdiction road segments, review AI & citizen damage alerts, and record verified condition ratings.',
-  },
   'inspection-reports': {
     activeItemId: 'reports',
     title: 'GIS Inspection Evidence & Assessments',
@@ -28,10 +23,10 @@ const MODULE_META = {
   },
 };
 
-export default function EngineerGisWorkspacePage({ moduleId = 'road-assessment' }) {
+export default function EngineerGisWorkspacePage({ moduleId = 'inspection-reports' }) {
   const { engineer } = useEngineerAuth();
   const [gisPrincipal, setGisPrincipal] = useState(null);
-  const meta = MODULE_META[moduleId] || MODULE_META['road-assessment'];
+  const meta = MODULE_META[moduleId] || MODULE_META['inspection-reports'];
 
   useEffect(() => {
     let active = true;

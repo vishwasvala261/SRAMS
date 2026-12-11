@@ -167,9 +167,6 @@ export default function EngineerLogin() {
                     </div>
                   </dl>
                   <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
-                    <RouteLink to="/gis" className="btn btn-primary">
-                      Open Field Inspection GIS Workspace
-                    </RouteLink>
                     <button
                       type="button"
                       className="btn btn-outline"
@@ -273,7 +270,6 @@ export default function EngineerLogin() {
           </div>
           <div className="admin-footer-nav">
             <RouteLink to="/">Public Homepage</RouteLink>
-            <RouteLink to="/gis">National GIS</RouteLink>
           </div>
         </div>
       </footer>

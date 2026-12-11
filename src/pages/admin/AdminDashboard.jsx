@@ -455,9 +455,7 @@ export default function AdminDashboard() {
       navigate(item.path);
       return;
     }
-    if (item?.id === 'road-management') {
-      navigate('/gis');
-    } else if (item?.id === 'maintenance') {
+    if (item?.id === 'maintenance') {
       document.getElementById('repair-priority-heading')?.scrollIntoView({ behavior: 'smooth' });
     } else if (item?.id === 'complaints') {
       setShowReportsLayer(true);

@@ -5,7 +5,6 @@ import { EngineerAuthProvider } from './context/EngineerAuthContext.jsx';
 import { CitizenAuthProvider } from './context/CitizenAuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import HomePage from './pages/HomePage.jsx';
-import NationalGISPage from './pages/gis/NationalGISPage.jsx';
 import GisEngineerLogin from './pages/admin/EngineerLogin.jsx';
 import DepartmentRegistration from './pages/admin/DepartmentRegistration.jsx';
 import AdminLogin from './pages/admin/AdminLogin.jsx';
@@ -42,10 +41,6 @@ function AppRoutes() {
 
   if (pathname === '/') {
     return <HomePage />;
-  }
-
-  if (pathname === '/gis') {
-    return <NationalGISPage />;
   }
 
   if (pathname === '/gis/engineer-login') {
@@ -172,14 +167,6 @@ function AppRoutes() {
         </ProtectedEngineerRoute>
       );
     }
-  }
-
-  if (pathname === '/engineer/assessment') {
-    return (
-      <ProtectedEngineerRoute>
-        <EngineerGisWorkspacePage moduleId="road-assessment" />
-      </ProtectedEngineerRoute>
-    );
   }
 
   if (pathname === '/engineer/reports') {

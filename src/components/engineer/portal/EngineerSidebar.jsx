@@ -21,12 +21,6 @@ export const ENGINEER_MAIN_MENU_ITEMS = [
     path: '/engineer/inspections'
   },
   {
-    id: 'road-assessment',
-    label: 'Road Condition Assessment',
-    icon: 'road',
-    path: '/engineer/assessment'
-  },
-  {
     id: 'inspection-reports',
     label: 'Inspection Reports',
     icon: 'file-text',

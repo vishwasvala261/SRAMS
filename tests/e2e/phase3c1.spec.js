@@ -141,49 +141,8 @@ test('real Edge browser renders the app, admin flows, GIS and citizen evidence a
   await page.screenshot({ path: path.join(reportDir, 'inspection-schedule-mobile-390x844.png'), fullPage: true });
 
   await page.goto('/gis');
-  await expect(page.locator('.leaflet-container').first()).toBeVisible({ timeout: 20000 });
-  await expect(page.getByRole('button', { name: /Report Road Damage/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Requested Page Not Found/i })).toBeVisible({ timeout: 15000 });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.screenshot({ path: path.join(reportDir, 'gis-desktop-1440x900.png'), fullPage: true });
-  for (const viewport of [{ name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 390, height: 844 }]) {
-    await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    await page.waitForTimeout(250);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-    expect(overflow, `${viewport.name} GIS horizontal overflow`).toBe(false);
-    await expect(page.locator('.leaflet-container').first()).toBeVisible();
-    await page.screenshot({ path: path.join(reportDir, `gis-${viewport.name}-${viewport.width}x${viewport.height}.png`), fullPage: true });
-  }
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('button', { name: /Report Road Damage/i }).click();
-  const reportForm = page.locator('.gis-report-composer');
-  await expect(reportForm).toBeVisible();
-  const imagePath = path.join(reportDir, 'synthetic-road-fixture.png');
-  await writeFile(imagePath, transparentPng);
-  const upload = reportForm.locator('input[type="file"]');
-  await upload.setInputFiles({ name: 'not-an-image.txt', mimeType: 'text/plain', buffer: Buffer.from('invalid fixture') });
-  await expect(reportForm).toContainText(/Unsupported photo format/i);
-  await upload.setInputFiles({ name: 'synthetic-road-fixture.png', mimeType: 'image/png', buffer: transparentPng });
-  await reportForm.locator('input[type="number"]').nth(0).fill('18.5204');
-  await reportForm.locator('input[type="number"]').nth(1).fill('73.8567');
-  let reportAttempt = 0;
-  await page.route('**/api/v1/reports', async (route) => {
-    reportAttempt += 1;
-    if (reportAttempt === 1) {
-      return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, error: { message: 'Mocked inference failure' } }) });
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: {
-      report_id: 'fixture-only-12345678', segment_id: null, issue_type: 'pothole', matching_status: 'unmatched', privacy_status: 'not_required',
-      duplicate_group_id: 'fixture-group-only', duplicate_of_report_id: null, match_distance_m: null, processed_image_storage_key: null,
-      ai_status: 'mocked_fixture_response', ai_model_version: 'E2E fixture only', ai_detections: [],
-    } }) });
-  });
-  await reportForm.getByRole('button', { name: 'Submit Citizen Report' }).click();
-  await expect(reportForm).toContainText('Mocked inference failure');
-  await reportForm.getByRole('button', { name: 'Submit Citizen Report' }).click();
-  await expect(reportForm.getByRole('button', { name: /Submitting Report/i })).toBeVisible();
-  await expect(reportForm).toContainText(/AI Analysis \(E2E fixture only\): mocked_fixture_response/);
-  await page.screenshot({ path: path.join(reportDir, 'citizen-ai-fixture-response.png'), fullPage: true });
 
   await page.goto('/admin/dashboard');
   await expect(page.getByRole('heading', { name: /Road Condition & Maintenance Priority Dashboard/i })).toBeVisible();

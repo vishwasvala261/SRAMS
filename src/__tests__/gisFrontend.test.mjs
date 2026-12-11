@@ -289,16 +289,15 @@ test('RoleSection links Civil Engineer portal cleanly and staff/citizen GIS clie
   assert.ok(!roleSection.includes('Placeholder:'));
   assert.ok(roleSection.includes('to="/engineer/login"'));
   assert.ok(fs.existsSync(path.resolve(testDir, '../pages/admin/EngineerLogin.jsx')));
-
-  const natPage = fs.readFileSync(path.resolve(testDir, '../pages/gis/NationalGISPage.jsx'), 'utf8');
-  assert.ok(natPage.includes('useCallback'), 'NationalGISPage must memoize callbacks to prevent GIS client churn');
 });
 
-test('Inspection Location Picker uses the authenticated OSM preview route and labels candidate quality', () => {
+test('Inspection Location Picker validates jurisdiction and matches nearest SRAMS road segment', () => {
   const testDir = path.dirname(fileURLToPath(import.meta.url));
   const picker = fs.readFileSync(path.resolve(testDir, '../components/inspections/InspectionLocationPicker.jsx'), 'utf8');
-  assert.equal((picker.match(/\/api\/v1\/osm\/roads\/search/g) || []).length, 2);
+  assert.ok(picker.includes('validateAdminInspectionLocation'));
+  assert.ok(picker.includes('/api/v1/road-segments/nearest'));
   assert.ok(!picker.includes('/api/v1/gis/osm/roads/search'));
-  assert.ok(picker.includes('Preview validation:'));
-  assert.ok(picker.includes('External roads are previews, not SRAMS assets.'));
+  assert.ok(picker.includes('selection?.jurisdiction_valid'));
+  assert.ok(picker.includes('selection?.road_segment_id'));
+  assert.ok(picker.includes('selection?.road_id'));
 });
