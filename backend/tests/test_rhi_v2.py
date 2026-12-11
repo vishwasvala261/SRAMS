@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 
+import pytest
+
 from app.gis.assessment_service import (
     compute_segment_rhi_breakdown,
     recalculate_segment_assessment,
@@ -93,10 +95,14 @@ def test_rhi_v2_separates_ai_estimate_from_verified_engineer_and_maintenance_rec
         a_ai = recalculate_segment_assessment(session, seg)
         assert a_ai.assessment_status == ASSESSMENT_AI_ESTIMATED
         assert a_ai.condition == "red"
-        assert a_ai.maintenance_priority in {"high", "critical"}
+        assert a_ai.priority_score == pytest.approx(27.95)
+        assert a_ai.maintenance_priority == "low"
 
         b_ai = compute_segment_rhi_breakdown(session, seg)
         assert b_ai["verified_by_engineer"] is False
+        assert b_ai["rps_breakdown"]["engineer_score_e"] == 0.0
+        assert b_ai["rps_breakdown"]["model_severity_m"] == 85.0
+        assert b_ai["rps_breakdown"]["public_report_score_u"] == 25.0
         assert 0.0 <= b_ai["rhi_score"] < 55.0
         assert {f["key"] for f in b_ai["factors"]} == {
             "defect_severity",

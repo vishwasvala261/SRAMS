@@ -5,6 +5,7 @@ import math
 
 import mapbox_vector_tile
 from PIL import Image
+import pytest
 from sqlalchemy import select
 
 from app.gis.importer import NationalOsmImporter
@@ -238,9 +239,14 @@ def test_citizen_report_matching_duplicates_and_privacy_fail_closed(client, app,
         },
     )
     assert det_res.status_code == 201
-    seg_detail = client.get(f"/api/v1/road-segments/{seg_id}").get_json()["data"]["segment"]["properties"]
+    seg_payload = client.get(f"/api/v1/road-segments/{seg_id}").get_json()["data"]
+    seg_detail = seg_payload["segment"]["properties"]
     assert seg_detail["condition"] == "red"
-    assert seg_detail["maintenance_priority"] in {"high", "critical"}
+    assert seg_detail["maintenance_priority_score"] == pytest.approx(27.95)
+    assert seg_detail["maintenance_priority"] == "low"
+    assert seg_payload["rhi"]["rps_breakdown"]["engineer_score_e"] == 0.0
+    assert seg_payload["rhi"]["rps_breakdown"]["model_severity_m"] == 85.0
+    assert seg_payload["rhi"]["rps_breakdown"]["public_report_score_u"] == 25.0
 
 
 def test_spa_gis_route_and_filtered_queries(client, app, database, tmp_path):
