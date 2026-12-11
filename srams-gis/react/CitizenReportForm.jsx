@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import AiDetectionOverlayCard from '../../src/components/gis/AiDetectionOverlayCard.jsx';
 import { CITIZEN_ISSUE_TYPE_META, MAX_IMAGE_UPLOAD_BYTES } from '../core/constants.ts';
 import { createGisClient } from '../core/gisClient.ts';
 
@@ -23,12 +24,23 @@ export default function CitizenReportForm({
   const [capturedAt, setCapturedAt] = useState('');
   const [issueType, setIssueType] = useState('pothole');
   const [description, setDescription] = useState('');
-  const [imageFile, setImageFile] = useState(null);
+  const [imageFiles, setImageFiles] = useState([]);
+  const [submittedPreviews, setSubmittedPreviews] = useState([]);
   const [pickOnMap, setPickOnMap] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [gpsStatus, setGpsStatus] = useState('');
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    return () => {
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        for (const url of submittedPreviews) {
+          if (url) URL.revokeObjectURL(url);
+        }
+      }
+    };
+  }, [submittedPreviews]);
 
   useEffect(() => {
     if (pickedLocation && Number.isFinite(pickedLocation.lat) && Number.isFinite(pickedLocation.lon)) {
@@ -75,23 +87,27 @@ export default function CitizenReportForm({
   };
 
   const handleFileChange = (e) => {
-    const file = e.target.files?.[0] || null;
-    if (!file) {
-      setImageFile(null);
+    const selected = Array.from(e.target.files || []);
+    if (selected.length === 0) {
+      setImageFiles([]);
       return;
     }
-    if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
-      setError('Unsupported photo format. Use JPEG, PNG, or WEBP.');
-      setImageFile(null);
-      return;
-    }
-    if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
-      setError(`Photo exceeds the ${Math.round(MAX_IMAGE_UPLOAD_BYTES / (1024 * 1024))} MB upload limit.`);
-      setImageFile(null);
-      return;
+    for (const file of selected) {
+      if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
+        setError('Unsupported photo format. Use JPEG, PNG, or WEBP.');
+        setImageFiles([]);
+        return;
+      }
+      if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+        setError(
+          `Photo "${file.name}" exceeds the ${Math.round(MAX_IMAGE_UPLOAD_BYTES / (1024 * 1024))} MB upload limit.`
+        );
+        setImageFiles([]);
+        return;
+      }
     }
     setError('');
-    setImageFile(file);
+    setImageFiles(selected);
   };
 
   const handleSubmit = async (e) => {
@@ -132,11 +148,18 @@ export default function CitizenReportForm({
         capturedAt: capturedAt || new Date().toISOString(),
         issueType,
         description: description.trim(),
-        imageFile,
+        imageFile: imageFiles[0] || null,
+        imageFiles,
       });
+      const localUrls = imageFiles.map((f) =>
+        typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(f)
+          : ''
+      );
+      setSubmittedPreviews(localUrls);
       setResult(submitted);
       setDescription('');
-      setImageFile(null);
+      setImageFiles([]);
       if (typeof onReportSubmitted === 'function') {
         onReportSubmitted(submitted);
       }
@@ -263,9 +286,13 @@ export default function CitizenReportForm({
         </label>
 
         <label className="gis-field-label">
-          <span>Road Photo Evidence (optional, JPEG/PNG/WEBP &le; 10 MB)</span>
+          <span>
+            Road Photo Evidence (optional, multiple JPEG/PNG/WEBP &le; 10 MB each
+            {imageFiles.length > 0 ? ` — ${imageFiles.length} selected` : ''})
+          </span>
           <input
             type="file"
+            multiple
             accept="image/jpeg,image/png,image/webp"
             capture="environment"
             className="gis-input"
@@ -290,12 +317,12 @@ export default function CitizenReportForm({
             </div>
             {(result.ai_status || (Array.isArray(result.ai_detections) && result.ai_detections.length > 0)) && (
               <div>
-                AI Analysis ({result.ai_model_version || 'YOLOv8'}):{' '}
+                AI Analysis ({result.ai_model_version || 'YOLOv8n'}):{' '}
                 {Array.isArray(result.ai_detections) && result.ai_detections.length > 0 ? (
                   result.ai_detections
                     .map(
                       (det) =>
-                        `${String(det.damage_type || '').replace('_', ' ')} (${Math.round(Number(det.confidence || 0) * 100)}%, ${det.severity})`
+                        `${String(det.damage_type || '').replace(/_/g, ' ')} (${Math.round(Number(det.confidence || 0) * 100)}%${det.extent ? `, ${det.extent}` : ''}, ${det.severity}${det.severity_score != null ? ` ${Number(det.severity_score).toFixed(1)}` : ''})`
                     )
                     .join(' · ')
                 ) : (
@@ -306,12 +333,47 @@ export default function CitizenReportForm({
             {result.duplicate_of_report_id && (
               <div>Linked to duplicate report cluster: {result.duplicate_group_id.slice(0, 8)}&hellip;</div>
             )}
-            {result.processed_image_storage_key && (
-              <img
-                src={activeClient.getReportPreviewUrl(result.report_id)}
-                alt="Sanitized citizen road report preview"
-                className="gis-report-thumb"
-              />
+            {Array.isArray(result.per_image_results) && result.per_image_results.length > 0 ? (
+              <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.5rem' }}>
+                {result.per_image_results.map((imgRes, idx) => {
+                  const imgSrc =
+                    submittedPreviews[idx] ||
+                    (idx === 0 && result.processed_image_storage_key
+                      ? activeClient.getReportPreviewUrl(result.report_id)
+                      : '');
+                  const mappedDets = (imgRes.detections || []).map((d, dIdx) => ({
+                    ...d,
+                    detection_id: d.detection_id || `${imgRes.image_id || idx}-${dIdx}`,
+                    bounding_box:
+                      d.bounding_box ||
+                      (Array.isArray(d.bbox_norm) && d.bbox_norm.length === 4
+                        ? {
+                            x1: d.bbox_norm[0],
+                            y1: d.bbox_norm[1],
+                            x2: d.bbox_norm[2],
+                            y2: d.bbox_norm[3],
+                          }
+                        : null),
+                  }));
+                  if (!imgSrc) return null;
+                  return (
+                    <AiDetectionOverlayCard
+                      key={imgRes.image_id || idx}
+                      imageUrl={imgSrc}
+                      filename={imgRes.filename || `Photo ${idx + 1}`}
+                      detections={mappedDets}
+                    />
+                  );
+                })}
+              </div>
+            ) : (
+              result.processed_image_storage_key && (
+                <AiDetectionOverlayCard
+                  imageUrl={activeClient.getReportPreviewUrl(result.report_id)}
+                  filename="Sanitized road report preview"
+                  detections={Array.isArray(result.ai_detections) ? result.ai_detections : []}
+                />
+              )
             )}
           </div>
         )}

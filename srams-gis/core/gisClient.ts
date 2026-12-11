@@ -391,6 +391,7 @@ export function createGisClient({
       issueType = 'pothole',
       description = '',
       imageFile = null,
+      imageFiles = [],
     }: {
       latitude: number;
       longitude: number;
@@ -400,13 +401,26 @@ export function createGisClient({
       issueType?: CitizenIssueType | '';
       description?: string;
       imageFile?: File | Blob | null;
+      imageFiles?: Array<File | Blob>;
     },
     options: GisRequestOptions = {}
   ): Promise<CitizenReportSubmitResponse> {
-    validateImageUpload(imageFile);
+    const filesToUpload: Array<File | Blob> = [];
+    if (Array.isArray(imageFiles) && imageFiles.length > 0) {
+      for (const f of imageFiles) {
+        if (f) {
+          validateImageUpload(f);
+          filesToUpload.push(f);
+        }
+      }
+    } else if (imageFile) {
+      validateImageUpload(imageFile);
+      filesToUpload.push(imageFile);
+    }
+
     const effectiveCapturedAt = capturedAt || new Date().toISOString();
     let payload: FormData | Record<string, unknown>;
-    if (imageFile && typeof FormData !== 'undefined') {
+    if (filesToUpload.length > 0 && typeof FormData !== 'undefined') {
       const form = new FormData();
       form.set('latitude', String(latitude));
       form.set('longitude', String(longitude));
@@ -419,7 +433,13 @@ export function createGisClient({
       if (effectiveCapturedAt) form.set('captured_at', effectiveCapturedAt);
       if (issueType) form.set('issue_type', issueType);
       if (description) form.set('description', description);
-      form.set('image', imageFile);
+      if (filesToUpload.length === 1) {
+        form.set('image', filesToUpload[0]);
+      } else {
+        for (const f of filesToUpload) {
+          form.append('images', f);
+        }
+      }
       payload = form;
     } else {
       payload = {

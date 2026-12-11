@@ -25,6 +25,12 @@ export default function NationalGISPage() {
   const [authSession, setAuthSession] = useState(null);
   const [allActiveRegions, setAllActiveRegions] = useState([]);
   const [engineers, setEngineers] = useState([]);
+  const [focusSegmentRequest, setFocusSegmentRequest] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('segment_id');
+    const cleaned = raw ? raw.trim() : '';
+    return cleaned ? { segmentId: cleaned } : null;
+  });
 
   const handleSessionExpired = useCallback(() => {
     clearAuthSession();
@@ -186,6 +192,7 @@ export default function NationalGISPage() {
               credentials="include"
               authPrincipal={authSession?.principal || null}
               assignedEngineers={engineers}
+              focusSegmentRequest={focusSegmentRequest}
               onSessionExpired={handleSessionExpired}
               onActiveRegionsChange={handleActiveRegionsChange}
             />
