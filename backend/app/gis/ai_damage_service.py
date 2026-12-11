@@ -242,15 +242,34 @@ def classify_visual_extent(class_id: int, area_percentage: float) -> str:
     return "Large"
 
 
+def classify_severity_category(severity_score: float) -> str:
+    """
+    Classify heuristic severity score (0-100) into 4 categories:
+        - 0 <= score < 25: Low
+        - 25 <= score < 50: Medium
+        - 50 <= score < 75: High
+        - 75 <= score <= 100: Immediate
+    """
+    score = float(severity_score)
+    if score < 25.0:
+        return "Low"
+    if score < 50.0:
+        return "Medium"
+    if score < 75.0:
+        return "High"
+    return "Immediate"
+
+
 def compute_heuristic_severity(class_id: int, area_percentage: float) -> Tuple[str, float, str]:
     """
     Compute heuristic road-damage severity from class risk and visual extent.
 
     Formula:
         severity_score = 0.30 * damage_risk[class_id] + 0.70 * extent_scores[extent]
-        - Below 40: Low
-        - 40 to below 70: Medium
-        - 70 and above: High
+        - 0 <= score < 25: Low
+        - 25 <= score < 50: Medium
+        - 50 <= score < 75: High
+        - 75 <= score <= 100: Immediate
 
     IMPORTANT: This severity algorithm is a heuristic prototype and has not yet
     been validated by road engineers. Bounding-box area is an image-relative
@@ -261,13 +280,7 @@ def compute_heuristic_severity(class_id: int, area_percentage: float) -> Tuple[s
     risk = DAMAGE_RISK_SCORES[cid]
     extent_score = EXTENT_SCORES[extent]
     severity_score = round((0.30 * risk) + (0.70 * extent_score), 2)
-
-    if severity_score < 40.0:
-        category = "Low"
-    elif severity_score < 70.0:
-        category = "Medium"
-    else:
-        category = "High"
+    category = classify_severity_category(severity_score)
     return extent, severity_score, category
 
 

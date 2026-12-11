@@ -53,15 +53,17 @@ SEVERITY_SCORES = {
     "high": 3.0,
     "severe": 3.5,
     "critical": 4.0,
+    "immediate": 4.0,
 }
 
 _FALLBACK_SEVERITY_100 = {
-    "low": 25.0,
-    "moderate": 55.0,
-    "medium": 55.0,
-    "high": 85.0,
-    "severe": 91.0,
-    "critical": 95.0,
+    "low": 20.0,
+    "moderate": 40.0,
+    "medium": 40.0,
+    "high": 65.0,
+    "severe": 85.0,
+    "critical": 90.0,
+    "immediate": 91.0,
 }
 
 RPS_WEIGHTS = {
@@ -324,17 +326,21 @@ def _detection_severity_100(det: AiDetectionResult) -> float:
 
 def _normalize_severity_band(det: AiDetectionResult, score_100: float) -> str:
     raw = str(det.severity or "").strip().lower()
-    if raw in {"low"}:
+    if raw == "immediate":
+        return "Immediate"
+    if raw == "low":
         return "Low"
     if raw in {"medium", "moderate"}:
         return "Medium"
     if raw in {"high", "severe", "critical"}:
         return "High"
-    if score_100 < 40.0:
+    if score_100 < 25.0:
         return "Low"
-    if score_100 < 70.0:
+    if score_100 < 50.0:
         return "Medium"
-    return "High"
+    if score_100 < 75.0:
+        return "High"
+    return "Immediate"
 
 
 def aggregate_segment_ai_detections(
@@ -370,7 +376,12 @@ def aggregate_segment_ai_detections(
         "lateral_cracking": 0,
         "longitudinal_cracking": 0,
     }
-    severity_counts: Dict[str, int] = {"Low": 0, "Medium": 0, "High": 0}
+    severity_counts: Dict[str, int] = {
+        "Low": 0,
+        "Medium": 0,
+        "High": 0,
+        "Immediate": 0,
+    }
     scores: List[float] = []
 
     for det in deduped_list:

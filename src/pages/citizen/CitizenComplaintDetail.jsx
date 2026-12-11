@@ -181,12 +181,26 @@ export default function CitizenComplaintDetail({ reportId }) {
                       Automated AI findings are preliminary and require official staff review.
                     </p>
                     <ul className="mb-0">
-                      {complaint.ai_detections.map((d) => (
-                        <li key={d.detection_id}>
-                          <strong>{d.damage_type}</strong> ({d.severity}) — confidence{' '}
-                          {Math.round((d.confidence || 0) * 100)}%
-                        </li>
-                      ))}
+                      {complaint.ai_detections.map((d) => {
+                        const sevKey = String(d.severity || '').toLowerCase();
+                        const sevColor =
+                          sevKey === 'immediate'
+                            ? '#7e22ce'
+                            : sevKey === 'high'
+                            ? '#dc2626'
+                            : sevKey === 'medium'
+                            ? '#d97706'
+                            : '#16a34a';
+                        return (
+                          <li key={d.detection_id}>
+                            <strong>{String(d.damage_type || '').replace(/_/g, ' ')}</strong>{' '}
+                            (<strong style={{ color: sevColor }}>{d.severity}</strong>
+                            {d.severity_score != null ? ` ${Number(d.severity_score).toFixed(1)}` : ''}
+                            {d.extent ? ` · ${d.extent}` : ''}) — confidence{' '}
+                            {Math.round((d.confidence || 0) * 100)}%
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}

@@ -49,18 +49,29 @@ export default function ReportHistoryPanel({ reports = [], getPreviewUrl = null 
             </div>
             {Array.isArray(r.ai_detections) && r.ai_detections.length > 0 && (
               <div className="hit-meta" style={{ marginTop: '0.28rem', gap: '0.35rem', flexWrap: 'wrap' }}>
-                {r.ai_detections.map((det, idx) => (
-                  <span
-                    key={det.detection_id || `${r.report_id}-det-${idx}`}
-                    className="gis-pill"
-                    style={{ background: '#fff7ed', borderColor: '#fdba74', color: '#9a3412' }}
-                  >
-                    AI ({det.model_version}): {String(det.damage_type || '').replace(/_/g, ' ')}{' '}
-                    {Math.round(Number(det.confidence || 0) * 100)}%
-                    {det.extent ? ` · ${det.extent}` : ''} ({det.severity}
-                    {det.severity_score != null ? ` ${Number(det.severity_score).toFixed(0)}` : ''})
-                  </span>
-                ))}
+                {r.ai_detections.map((det, idx) => {
+                  const sevKey = String(det.severity || '').trim().toLowerCase();
+                  const pillStyle =
+                    sevKey === 'immediate'
+                      ? { background: '#faf5ff', borderColor: '#c084fc', color: '#6b21a8' }
+                      : sevKey === 'high'
+                      ? { background: '#fef2f2', borderColor: '#fca5a5', color: '#991b1b' }
+                      : sevKey === 'medium'
+                      ? { background: '#fffbeb', borderColor: '#fcd34d', color: '#92400e' }
+                      : { background: '#f0fdf4', borderColor: '#86efac', color: '#166534' };
+                  return (
+                    <span
+                      key={det.detection_id || `${r.report_id}-det-${idx}`}
+                      className="gis-pill"
+                      style={pillStyle}
+                    >
+                      AI ({det.model_version}): {String(det.damage_type || '').replace(/_/g, ' ')}{' '}
+                      {Math.round(Number(det.confidence || 0) * 100)}%
+                      {det.extent ? ` · ${det.extent}` : ''} ({det.severity}
+                      {det.severity_score != null ? ` ${Number(det.severity_score).toFixed(0)}` : ''})
+                    </span>
+                  );
+                })}
               </div>
             )}
             {r.description && (

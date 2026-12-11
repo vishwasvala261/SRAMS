@@ -84,7 +84,7 @@ def test_decode_yolov8_output_maps_boxes_back_to_image_space():
     assert det.damage_type == "pothole"
     assert det.damage_category == "pothole"
     assert det.raw_label == "D40"
-    assert det.severity == "High"
+    assert det.severity == "Immediate"
     assert det.extent == "Large"
     assert det.severity_score == 91.0
     assert 0.88 <= det.confidence <= 0.90

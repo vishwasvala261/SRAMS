@@ -16,6 +16,7 @@ from app.gis.ai_damage_service import (
     AiDetectionBox,
     AiInferenceOutput,
     calculate_box_area_percentage,
+    classify_severity_category,
     classify_visual_extent,
     compute_heuristic_severity,
     decode_yolov8_output,
@@ -72,27 +73,44 @@ def test_all_four_classes_and_extent_percentile_thresholds():
 
 
 def test_heuristic_severity_formula_and_categories():
-    # Small pothole: 0.30*70 + 0.70*10 = 28.0 -> Low
+    # Small longitudinal_cracking: 0.30*45 + 0.70*10 = 20.5 -> Low
+    ext, score, cat = compute_heuristic_severity(3, 0.40)
+    assert ext == "Small"
+    assert score == 20.5
+    assert cat == "Low"
+
+    # Small pothole: 0.30*70 + 0.70*10 = 28.0 -> Medium
     ext, score, cat = compute_heuristic_severity(0, 0.10)
     assert ext == "Small"
     assert score == 28.0
-    assert cat == "Low"
+    assert cat == "Medium"
 
-    # Medium alligator_cracking: 0.30*65 + 0.70*50 = 54.5 -> Medium
+    # Medium alligator_cracking: 0.30*65 + 0.70*50 = 54.5 -> High
     ext, score, cat = compute_heuristic_severity(1, 1.50)
     assert ext == "Medium"
     assert score == 54.5
-    assert cat == "Medium"
+    assert cat == "High"
 
-    # Large longitudinal_cracking: 0.30*45 + 0.70*100 = 83.5 -> High
+    # Large longitudinal_cracking: 0.30*45 + 0.70*100 = 83.5 -> Immediate
     ext, score, cat = compute_heuristic_severity(3, 2.00)
     assert ext == "Large"
     assert score == 83.5
-    assert cat == "High"
+    assert cat == "Immediate"
 
     # Area percentage calculation
     pct = calculate_box_area_percentage(80, 100, 800, 800)
     assert pytest.approx(pct, rel=1e-4) == (8000 / 640000) * 100.0
+
+
+def test_severity_category_boundaries():
+    assert classify_severity_category(0.0) == "Low"
+    assert classify_severity_category(24.99) == "Low"
+    assert classify_severity_category(25.0) == "Medium"
+    assert classify_severity_category(49.99) == "Medium"
+    assert classify_severity_category(50.0) == "High"
+    assert classify_severity_category(74.99) == "High"
+    assert classify_severity_category(75.0) == "Immediate"
+    assert classify_severity_category(100.0) == "Immediate"
 
 
 def test_class_specific_confidence_thresholds_in_decode():
@@ -142,11 +160,11 @@ def test_invalid_image_and_batch_inference():
 
 
 def test_road_segment_aggregation_and_rps_formula():
-    d_pothole_high = AiDetectionResult(
+    d_pothole_immediate = AiDetectionResult(
         report_id="rep-1",
         damage_type="pothole",
         class_id=0,
-        severity="High",
+        severity="Immediate",
         severity_score=91.0,
         confidence=0.88,
     )
@@ -155,7 +173,7 @@ def test_road_segment_aggregation_and_rps_formula():
         report_id="rep-1",
         damage_type="pothole",
         class_id=0,
-        severity="Medium",
+        severity="High",
         severity_score=56.0,
         confidence=0.72,
     )
@@ -169,7 +187,7 @@ def test_road_segment_aggregation_and_rps_formula():
     )
 
     agg = aggregate_segment_ai_detections(
-        [d_pothole_high, d_pothole_dup, d_crack_low],
+        [d_pothole_immediate, d_pothole_dup, d_crack_low],
         {"rep-1": "grp-1", "rep-2": "grp-2"},
     )
     assert agg["raw_detection_count"] == 3
@@ -179,7 +197,7 @@ def test_road_segment_aggregation_and_rps_formula():
     assert agg["avg_severity_score"] == round((91.0 + 20.5) / 2.0, 2)
     assert agg["category_counts"]["pothole"] == 1
     assert agg["category_counts"]["longitudinal_cracking"] == 1
-    assert agg["severity_counts"] == {"Low": 1, "Medium": 0, "High": 1}
+    assert agg["severity_counts"] == {"Low": 1, "Medium": 0, "High": 0, "Immediate": 1}
 
     rps = compute_maintenance_rps(engineer_score_e=80.0, model_severity_m=91.0, public_report_score_u=50.0)
     expected = round(0.53 * 80.0 + 0.27 * 91.0 + 0.20 * 50.0, 2)
@@ -211,7 +229,7 @@ def test_multi_image_report_persistence_and_segment_rps(app, client, database, t
                     damage_type="pothole",
                     damage_category="pothole",
                     raw_label="pothole",
-                    severity="High",
+                    severity="Immediate",
                     confidence=0.86,
                     bbox_norm=[0.2, 0.2, 0.5, 0.5],
                     bbox_px=[160, 160, 400, 400],
@@ -283,7 +301,7 @@ def test_multi_image_report_persistence_and_segment_rps(app, client, database, t
         assert all(r.attachment_id is not None for r in rows)
         assert all(r.area_percentage is not None for r in rows)
         assert {r.extent for r in rows} == {"Large", "Small"}
-        assert {r.severity for r in rows} == {"High", "Low"}
+        assert {r.severity for r in rows} == {"Immediate", "Low"}
 
         seg = session.get(RoadSegment, body["segment_id"])
         rhi = compute_segment_rhi_breakdown(session, seg)

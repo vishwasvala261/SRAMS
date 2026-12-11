@@ -1,6 +1,7 @@
 import React from 'react';
 
 const SEVERITY_COLORS = {
+  immediate: '#7e22ce',
   high: '#dc2626',
   medium: '#d97706',
   low: '#16a34a',
