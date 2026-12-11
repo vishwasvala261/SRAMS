@@ -1649,6 +1649,7 @@ export default function NewInspection() {
       <InspectionLocationPicker
         open={showLocationPicker}
         readOnly={Boolean(assignmentContext)}
+        staffRole="engineer"
         initialSelection={assignmentContext ? assignmentContext : form}
         onClose={() => setShowLocationPicker(false)}
         onConfirm={(selected) => {

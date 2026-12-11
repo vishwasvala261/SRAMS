@@ -334,3 +334,88 @@ def test_nearest_road_segment_prefers_in_scope_over_closer_out_of_scope_and_enfo
     assert ambig_data["matched"] is False
     assert ambig_data["status"] == "unmatched_ambiguous"
     assert ambig_data["segment"] is None
+
+
+def test_coordinate_validation_and_nearest_road_match_support_civil_engineer_and_preserve_exact_coords(
+    client, database, monkeypatch
+):
+    from app.models.gis import RoadCorridor, RoadSegment
+
+    _seed_department_scope(database)
+    with database.session() as session, session.begin():
+        session.add(
+            RoadCorridor(
+                road_id="road-eng-coord-1",
+                road_code="SRAMS-OSM-7701",
+                road_name="Coordinate Test Road",
+                region_id=AUTH_REGION_ID,
+                municipality_region_id=AUTH_REGION_ID,
+                source_system="osm",
+                external_road_id="7701",
+                road_type="secondary",
+                active=True,
+            )
+        )
+        session.flush()
+        session.add(
+            RoadSegment(
+                segment_id="seg-eng-coord-1",
+                road_id="road-eng-coord-1",
+                segment_key="seg-eng-coord-1",
+                osm_way_ids="[]",
+                primary_osm_way_id=7701,
+                road_name="Coordinate Test Road",
+                highway="secondary",
+                network_layer="motorable",
+                geometry="LINESTRING(73.8495 18.5200, 73.8505 18.5200)",
+                min_lon=73.8495,
+                min_lat=18.5200,
+                max_lon=73.8505,
+                max_lat=18.5200,
+                segment_length_m=100.0,
+                municipality_region_id=AUTH_REGION_ID,
+                active=True,
+            )
+        )
+
+    monkeypatch.setattr(
+        gis_routes,
+        "_resolve_staff_principal_from_request",
+        lambda **_kwargs: {
+            "role_type": "civil_engineer",
+            "department_id": DEPARTMENT_ID,
+            "engineer_id": "ENG-COORD-1",
+            "gis_scope": {"authorized_region_ids": [AUTH_REGION_ID]},
+        },
+    )
+
+    # Exact searched coordinates within 35 m of road segment (18.5201, 73.8500)
+    val_resp = client.post(
+        "/api/v1/inspection-locations/validate",
+        json={"latitude": 18.5201, "longitude": 73.8500},
+    )
+    assert val_resp.status_code == 200
+    val_data = val_resp.get_json()["data"]
+    assert val_data["valid"] is True
+    assert val_data["latitude"] == 18.5201
+    assert val_data["longitude"] == 73.8500
+
+    nearest_resp = client.get("/api/v1/road-segments/nearest?lat=18.5201&lon=73.8500")
+    assert nearest_resp.status_code == 200
+    nearest = nearest_resp.get_json()["data"]
+    assert nearest["matched"] is True
+    assert nearest["road_id"] == "road-eng-coord-1"
+    assert nearest["segment_id"] == "seg-eng-coord-1"
+    assert nearest["road_name"] == "Coordinate Test Road"
+    assert nearest["road_type"] == "secondary"
+    # Entered coordinates are preserved, not overwritten with segment endpoints/midpoint
+    assert nearest["latitude"] == 18.5201
+    assert nearest["longitude"] == 73.8500
+
+    # Coordinates outside authorized jurisdiction are rejected
+    outside_val = client.post(
+        "/api/v1/inspection-locations/validate",
+        json={"latitude": 18.5201, "longitude": 73.9800},
+    )
+    assert outside_val.status_code == 400
+    assert outside_val.get_json()["error"]["code"] == "LOCATION_NOT_AUTHORIZED"

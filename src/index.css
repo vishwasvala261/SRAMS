@@ -2130,6 +2130,8 @@ a {
   left: 0;
   right: 0;
   z-index: 60;
+  display: flex;
+  flex-direction: column;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -2137,7 +2139,22 @@ a {
   overflow: hidden;
 }
 
+.directory-select-popover.is-placement-top:not(.is-portaled) {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+
+.directory-select-popover.is-portaled {
+  position: fixed;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: 1200;
+}
+
 .directory-search-wrap {
+  flex-shrink: 0;
   padding: 0.5rem;
   background-color: var(--bg-page);
   border-bottom: 1px solid var(--border-subtle);
@@ -2165,6 +2182,13 @@ a {
   margin: 0;
   padding: 0.3rem 0;
   max-height: 224px;
+  overflow-y: auto;
+}
+
+.directory-select-popover.is-portaled .directory-select-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
 }
 

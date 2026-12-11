@@ -1,7 +1,7 @@
 """Validate map-selected inspection locations against authorized SRAMS road data."""
 
 import math
-from typing import Dict
+from typing import Dict, Sequence
 
 from sqlalchemy import inspect as sa_inspect, select
 from shapely import wkt
@@ -18,6 +18,54 @@ from ..models.gis import (
 )
 from ..services.auth_service import resolve_department_gis_scope
 from .geometry_utils import point_to_line_distance_m
+
+
+def corridor_in_authorized_regions(corridor: RoadCorridor, allowed_region_ids: Sequence[str]) -> bool:
+    """Return True when a parent road corridor falls within any authorized region ID."""
+    allowed = {str(r) for r in (allowed_region_ids or []) if r}
+    if not allowed or corridor is None:
+        return False
+    return any(
+        str(rid) in allowed
+        for rid in (
+            corridor.region_id,
+            corridor.country_region_id,
+            corridor.state_region_id,
+            corridor.district_region_id,
+            corridor.subdistrict_region_id,
+            corridor.municipality_region_id,
+        )
+        if rid
+    )
+
+
+def segment_in_authorized_scope(
+    session,
+    seg: RoadSegment,
+    allowed_region_ids: Sequence[str],
+    corridor: RoadCorridor | None = None,
+) -> bool:
+    """Return True when a road segment (or its parent corridor when unpopulated) is in scope."""
+    allowed = {str(r) for r in (allowed_region_ids or []) if r}
+    if not allowed or seg is None:
+        return False
+    seg_regions = (
+        seg.country_region_id,
+        seg.state_region_id,
+        seg.district_region_id,
+        seg.subdistrict_region_id,
+        seg.municipality_region_id,
+    )
+    if any(str(value) in allowed for value in seg_regions if value):
+        return True
+    if not any(seg_regions):
+        if corridor is None:
+            canonical_road_id = safe_segment_road_id(seg)
+            if canonical_road_id and has_road_corridor_schema(session):
+                corridor = session.get(RoadCorridor, canonical_road_id)
+        if corridor is not None:
+            return corridor_in_authorized_regions(corridor, allowed)
+    return False
 
 
 def validate_inspection_location(session, department, payload: dict, *, max_distance_m: float = 35.0) -> Dict[str, object]:
@@ -120,10 +168,12 @@ def validate_inspection_location(session, department, payload: dict, *, max_dist
     if not in_scope:
         raise ValueError("Selected road segment is outside the department's authorized GIS jurisdiction.")
 
+    corridor = None
     if has_road_corridor_schema(session):
         if not canonical_road_id:
             raise ValueError("Selected road segment is missing its parent Road ID.")
-        if session.get(RoadCorridor, canonical_road_id) is None:
+        corridor = session.get(RoadCorridor, canonical_road_id)
+        if corridor is None or not corridor.active:
             raise ValueError("Parent road corridor record was not found.")
 
     requested_road_id = str(payload.get("road_id") or "").strip()
@@ -140,7 +190,13 @@ def validate_inspection_location(session, department, payload: dict, *, max_dist
     region_id = seg.municipality_region_id or seg.subdistrict_region_id or seg.district_region_id or seg.state_region_id
     region = session.get(AdminRegion, region_id) if region_id else None
     meta = session.get(RoadWayMetadata, int(seg.primary_osm_way_id)) if seg.primary_osm_way_id else None
-    verified_road_name = (meta.name if meta and meta.name else None) or seg.road_name or seg.road_ref or "Unnamed verified road"
+    verified_road_name = (
+        (meta.name if meta and meta.name else None)
+        or seg.road_name
+        or seg.road_ref
+        or (corridor.road_name if corridor and corridor.road_name else None)
+        or "Unnamed verified road"
+    )
     requested_source = str(payload.get("location_source") or "").strip().lower()
     verified_source = "map_pin" if requested_source == "map_pin" else "road_segment"
     return {

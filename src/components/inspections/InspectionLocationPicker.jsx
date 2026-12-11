@@ -1,11 +1,26 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createGisClient } from '../../../srams-gis/core/gisClient.ts';
 import { INDIA_CENTER } from '../../../srams-gis/core/constants.ts';
-import { resolveTileProviderConfig } from '../../../srams-gis/core/tileProvider.ts';
+import {
+  createTileRuntimeState,
+  reduceTileRuntimeEvent,
+  resolveTileProviderConfig,
+} from '../../../srams-gis/core/tileProvider.ts';
+import '../../../srams-gis/react/styles.css';
 import GISMap from '../../../srams-gis/react/GISMap.jsx';
+import {
+  fetchGisCoverage,
+  fetchJurisdictionReports,
+  sramsGisClient,
+} from '../../services/gisService.js';
 import { validateAdminInspectionLocation } from '../../services/assignmentService.js';
+import { getStoredAuthToken } from '../../services/authService.js';
+import { parseGpsCoordinates } from '../../utils/coordinateUtils.js';
+import { AdminUiIcon } from '../Icons.jsx';
 
-const DEFAULT_MESSAGE = 'Click on the map to drop an inspection pin near an active SRAMS road.';
+const PUNE_DEFAULT_CENTER = [18.5204, 73.8567];
+const PUNE_DEFAULT_ZOOM = 12;
+const DEFAULT_MESSAGE = 'Click on the map or enter GPS coordinates to locate an active SRAMS road.';
 const READONLY_MESSAGE = 'Assigned inspection location.';
 
 function noMatchMessage(status) {
@@ -30,21 +45,103 @@ export default function InspectionLocationPicker({
   onConfirm,
   onClose,
   readOnly = false,
+  staffRole = 'admin',
+  useDashboardMapConfig = false,
 }) {
-  const client = useMemo(() => createGisClient({ baseUrl: '/api/v1', credentials: 'include' }), []);
+  const fallbackClient = useMemo(
+    () => createGisClient({ baseUrl: '/api/v1', credentials: 'include' }),
+    []
+  );
+  const client = useDashboardMapConfig ? sramsGisClient : fallbackClient;
   const [selection, setSelection] = useState(initialSelection);
   const [feature, setFeature] = useState(null);
   const [busy, setBusy] = useState(false);
   const [pinState, setPinState] = useState('idle');
+  const [coordInput, setCoordInput] = useState('');
+  const [coordError, setCoordError] = useState('');
   const [message, setMessage] = useState(readOnly ? READONLY_MESSAGE : DEFAULT_MESSAGE);
+  const [gisContext, setGisContext] = useState(null);
+  const [activeCoverageRegions, setActiveCoverageRegions] = useState([]);
+  const [jurisdictionReports, setJurisdictionReports] = useState([]);
+  const [tileState, dispatchTile] = useReducer(
+    reduceTileRuntimeEvent,
+    null,
+    () => createTileRuntimeState(resolveTileProviderConfig())
+  );
+  const [tileConfig] = useState(() => resolveTileProviderConfig());
+
+  const defaultViewport = useMemo(() => {
+    if (!useDashboardMapConfig) {
+      return { center: INDIA_CENTER, zoom: 4 };
+    }
+    const vp = gisContext?.gis_configured ? gisContext?.initial_viewport : null;
+    if (vp && Number.isFinite(Number(vp.lat)) && Number.isFinite(Number(vp.lon))) {
+      return { center: [Number(vp.lat), Number(vp.lon)], zoom: Number(vp.zoom) || PUNE_DEFAULT_ZOOM };
+    }
+    return { center: PUNE_DEFAULT_CENTER, zoom: PUNE_DEFAULT_ZOOM };
+  }, [useDashboardMapConfig, gisContext]);
+  const defaultViewportRef = useRef(defaultViewport);
+  defaultViewportRef.current = defaultViewport;
+
   const [flyToTarget, setFlyToTarget] = useState(
     initialSelection?.latitude != null && initialSelection?.longitude != null
       ? { center: [Number(initialSelection.latitude), Number(initialSelection.longitude)], zoom: 17 }
-      : { center: INDIA_CENTER, zoom: 4 }
+      : useDashboardMapConfig
+        ? { center: PUNE_DEFAULT_CENTER, zoom: PUNE_DEFAULT_ZOOM }
+        : { center: INDIA_CENTER, zoom: 4 }
   );
-  const [tileConfig] = useState(() => resolveTileProviderConfig());
   const pinSequence = useRef(0);
   const pinController = useRef(null);
+  const hasSelectionRef = useRef(Boolean(initialSelection?.latitude != null && initialSelection?.longitude != null));
+
+  useEffect(() => {
+    hasSelectionRef.current = Boolean(selection?.latitude != null && selection?.longitude != null);
+  }, [selection?.latitude, selection?.longitude]);
+
+  useEffect(() => {
+    if (!open || !useDashboardMapConfig) return undefined;
+    let active = true;
+    const token = getStoredAuthToken();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+    Promise.all([
+      fetch('/api/v1/gis/principal', { credentials: 'include', headers })
+        .then((res) => res.json().then((body) => ({ ok: res.ok, body })))
+        .catch(() => null),
+      fetchGisCoverage().catch(() => null),
+      fetchJurisdictionReports({ limit: 50 }).catch(() => null),
+    ]).then(([principalRes, coverageRes, reportsRes]) => {
+      if (!active) return;
+      if (principalRes?.ok && principalRes.body?.success && principalRes.body?.data?.gis_context) {
+        const ctx = principalRes.body.data.gis_context;
+        setGisContext(ctx);
+        const vp = ctx?.gis_configured ? ctx?.initial_viewport : null;
+        if (
+          !hasSelectionRef.current &&
+          vp &&
+          Number.isFinite(Number(vp.lat)) &&
+          Number.isFinite(Number(vp.lon))
+        ) {
+          setFlyToTarget({
+            center: [Number(vp.lat), Number(vp.lon)],
+            zoom: Number(vp.zoom) || PUNE_DEFAULT_ZOOM,
+          });
+        }
+      }
+      if (Array.isArray(coverageRes?.regions)) {
+        setActiveCoverageRegions(
+          coverageRes.regions.filter((r) => r.activation_status === 'active')
+        );
+      }
+      if (Array.isArray(reportsRes?.items)) {
+        setJurisdictionReports(reportsRes.items);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [open, useDashboardMapConfig]);
 
   useEffect(() => {
     if (!open) return;
@@ -52,27 +149,42 @@ export default function InspectionLocationPicker({
     pinSequence.current += 1;
     setBusy(false);
     setFeature(null);
+    setCoordError('');
     if (initialSelection?.latitude != null && initialSelection?.longitude != null) {
+      const initLat = Number(initialSelection.latitude);
+      const initLon = Number(initialSelection.longitude);
       setSelection(initialSelection);
+      setCoordInput(
+        Number.isFinite(initLat) && Number.isFinite(initLon)
+          ? `${initLat.toFixed(6)}, ${initLon.toFixed(6)}`
+          : ''
+      );
       setPinState(initialSelection.location_match_status === 'matched' ? 'matched' : 'idle');
       setMessage(
         readOnly
           ? READONLY_MESSAGE
           : initialSelection.location_match_status === 'matched'
-            ? `Matched ${initialSelection.road_name || initialSelection.road_segment_id}. Click the map to move the pin or confirm.`
+            ? `Matched ${initialSelection.road_name || initialSelection.road_segment_id}. Click the map or search coordinates to update.`
             : DEFAULT_MESSAGE
       );
       setFlyToTarget({
-        center: [Number(initialSelection.latitude), Number(initialSelection.longitude)],
+        center: [initLat, initLon],
         zoom: 17,
       });
     } else {
       setSelection(null);
+      setCoordInput('');
       setPinState('idle');
       setMessage(readOnly ? READONLY_MESSAGE : DEFAULT_MESSAGE);
-      setFlyToTarget({ center: INDIA_CENTER, zoom: 4 });
+      setFlyToTarget(defaultViewportRef.current);
     }
-  }, [open, readOnly, initialSelection?.road_segment_id, initialSelection?.latitude, initialSelection?.longitude]);
+  }, [
+    open,
+    readOnly,
+    initialSelection?.road_segment_id,
+    initialSelection?.latitude,
+    initialSelection?.longitude,
+  ]);
 
   useEffect(() => () => pinController.current?.abort(), []);
 
@@ -82,11 +194,13 @@ export default function InspectionLocationPicker({
     setBusy(false);
     setSelection(null);
     setFeature(null);
+    setCoordInput('');
+    setCoordError('');
     setPinState('idle');
     setMessage(DEFAULT_MESSAGE);
   };
 
-  const handleMapClick = async ({ lat, lon }) => {
+  const locateAndMatchPoint = async (lat, lon) => {
     if (readOnly) return;
     pinController.current?.abort();
     const controller = new AbortController();
@@ -96,22 +210,26 @@ export default function InspectionLocationPicker({
     setBusy(true);
     setPinState('validating');
     setFeature(null);
+    setCoordError('');
     setSelection({
       latitude: lat,
       longitude: lon,
       road_id: null,
       road_segment_id: null,
       road_name: '',
+      road_type: '',
+      location: '',
       location_match_status: 'pending',
       location_source: 'map_pin',
       jurisdiction_valid: false,
     });
+    setFlyToTarget({ center: [lat, lon], zoom: 17 });
     setMessage('Validating jurisdiction for the selected coordinates…');
 
     try {
       const validation = await validateAdminInspectionLocation(
         { latitude: lat, longitude: lon },
-        { signal: controller.signal }
+        { signal: controller.signal, role: staffRole }
       );
       if (sequence !== pinSequence.current) return;
       if (!validation?.valid) {
@@ -127,9 +245,19 @@ export default function InspectionLocationPicker({
           headers: { Accept: 'application/json' },
         }
       );
-      const body = await response.json();
-      if (!response.ok || !body?.success) {
-        throw new Error(body?.error?.message || 'Road matching is unavailable; please retry.');
+      let body = null;
+      try {
+        body = await response.json();
+      } catch {
+        body = null;
+      }
+      if (!response.ok || !body || typeof body !== 'object' || !body.success) {
+        throw new Error(
+          body?.error?.message ||
+            (response.ok
+              ? 'Road matching service returned an invalid response.'
+              : 'Road matching is unavailable; please retry.')
+        );
       }
       if (sequence !== pinSequence.current) return;
 
@@ -176,6 +304,7 @@ export default function InspectionLocationPicker({
           road_id: null,
           road_segment_id: null,
           road_name: '',
+          road_type: '',
           location: locationText,
           location_match_status: 'unmatched',
           road_match_status: result.status || 'unmatched',
@@ -200,6 +329,8 @@ export default function InspectionLocationPicker({
               road_id: null,
               road_segment_id: null,
               road_name: '',
+              road_type: '',
+              location: '',
               location_match_status: 'invalid',
               jurisdiction_valid: false,
               validation_error: error.message,
@@ -210,6 +341,24 @@ export default function InspectionLocationPicker({
     } finally {
       if (sequence === pinSequence.current) setBusy(false);
     }
+  };
+
+  const handleMapClick = async ({ lat, lon }) => {
+    if (readOnly) return;
+    setCoordInput(`${Number(lat).toFixed(6)}, ${Number(lon).toFixed(6)}`);
+    setCoordError('');
+    await locateAndMatchPoint(lat, lon);
+  };
+
+  const handleCoordinateSearch = async () => {
+    if (readOnly || busy) return;
+    const parsed = parseGpsCoordinates(coordInput);
+    if (!parsed.valid) {
+      setCoordError(parsed.error);
+      return;
+    }
+    setCoordError('');
+    await locateAndMatchPoint(parsed.lat, parsed.lon);
   };
 
   const canConfirm = Boolean(
@@ -241,7 +390,7 @@ export default function InspectionLocationPicker({
             <p>
               {readOnly
                 ? 'Viewing the selected inspection coordinates and matched road segment.'
-                : 'Click on the map to drop a pin. The server validates your jurisdiction and matches the nearest active SRAMS road segment within 35 m.'}
+                : 'Click on the map or search GPS coordinates. The server validates your jurisdiction and matches the nearest active SRAMS road segment within 35 m.'}
             </p>
           </div>
           <button type="button" className="btn btn-outline btn-sm" onClick={onClose}>
@@ -249,25 +398,91 @@ export default function InspectionLocationPicker({
           </button>
         </header>
 
+        {!readOnly && (
+          <div className="srams-picker-coord-bar" role="search" aria-label="Search by GPS coordinates">
+            <div className="srams-picker-coord-row">
+              <label htmlFor="srams-picker-coord-input" className="srams-picker-coord-label">
+                GPS Coordinates
+              </label>
+              <div className="srams-picker-coord-input-group">
+                <input
+                  id="srams-picker-coord-input"
+                  type="text"
+                  className={`srams-picker-coord-input ${coordError ? 'has-error' : ''}`}
+                  value={coordInput}
+                  onChange={(e) => {
+                    setCoordInput(e.target.value);
+                    if (coordError) setCoordError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCoordinateSearch();
+                    }
+                  }}
+                  placeholder="Enter coordinates (e.g. 18.5204, 73.8567)"
+                  aria-label="Enter GPS coordinates"
+                  aria-invalid={Boolean(coordError)}
+                  data-testid="coord-search-input"
+                />
+                <button
+                  type="button"
+                  className="btn btn-teal btn-sm srams-coord-search-btn"
+                  disabled={busy}
+                  onClick={handleCoordinateSearch}
+                  data-testid="coord-search-btn"
+                >
+                  {busy ? (
+                    <>
+                      <span className="inline-spinner" aria-hidden="true" />
+                      <span>Locating…</span>
+                    </>
+                  ) : (
+                    <>
+                      <AdminUiIcon name="map-pin" size={15} />
+                      <span>Locate</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+            {coordError && (
+              <p className="srams-picker-coord-error" role="alert" data-testid="coord-search-error">
+                {coordError}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="srams-location-picker-map">
           <GISMap
             gisClient={client}
-            tileConfig={tileConfig}
-            initialCenter={flyToTarget?.center || INDIA_CENTER}
-            initialZoom={flyToTarget?.zoom || 4}
+            tileConfig={useDashboardMapConfig ? tileState?.activeConfig : tileConfig}
+            tileState={useDashboardMapConfig ? tileState : null}
+            initialCenter={flyToTarget?.center || defaultViewport.center}
+            initialZoom={flyToTarget?.zoom || defaultViewport.zoom}
             minZoom={4}
-            showBoundaries={false}
-            showReports={false}
+            showBoundaries={useDashboardMapConfig}
+            showReports={useDashboardMapConfig}
+            activeCoverageRegions={useDashboardMapConfig ? activeCoverageRegions : []}
+            reports={useDashboardMapConfig ? jurisdictionReports : []}
             interactiveRoads={false}
             animateMapChanges={false}
             selectedSegmentFeature={feature}
             pickedLocation={
               selection?.latitude != null && selection?.longitude != null
-                ? { lat: Number(selection.latitude), lon: Number(selection.longitude) }
+                ? {
+                    lat: Number(selection.latitude),
+                    lon: Number(selection.longitude),
+                    title: selection.road_name || 'Selected Coordinates',
+                    subtitle: selection.admin_region_name || '',
+                  }
                 : null
             }
             flyToTarget={flyToTarget}
             onMapClick={readOnly ? null : handleMapClick}
+            onTileLoad={useDashboardMapConfig ? () => dispatchTile({ type: 'TILE_LOAD' }) : undefined}
+            onTileError={useDashboardMapConfig ? () => dispatchTile({ type: 'TILE_ERROR' }) : undefined}
           />
         </div>
 
@@ -281,6 +496,10 @@ export default function InspectionLocationPicker({
                 <dd>
                   {Number(selection.latitude).toFixed(6)}, {Number(selection.longitude).toFixed(6)}
                 </dd>
+              </div>
+              <div>
+                <dt>Location</dt>
+                <dd>{selection.location || '—'}</dd>
               </div>
               <div>
                 <dt>Jurisdiction</dt>

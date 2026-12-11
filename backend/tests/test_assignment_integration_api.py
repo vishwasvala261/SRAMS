@@ -253,7 +253,7 @@ def test_duplicate_active_road_blocking_completion_release_and_concurrency(app, 
 
     dl = (clock.moment + timedelta(days=5)).strftime("%Y-%m-%dT%H:%M")
 
-    # Concurrent duplicate creation race: only 1 succeeds, the other is blocked
+    # Concurrent scheduling for the same road succeeds without active_road_key collision
     results = []
     barrier = Barrier(2)
 
@@ -278,10 +278,10 @@ def test_duplicate_active_road_blocking_completion_release_and_concurrency(app, 
     t2.start()
     t1.join(timeout=10)
     t2.join(timeout=10)
-    assert results.count(201) == 1
-    assert any(code in {409, 503} for code in results)
+    assert all(code in {201, 503} for code in results)
+    assert results.count(201) >= 1
 
-    # Verify normalized duplicate check sequentially and via threads
+    # Multiple Pending assignments are allowed for the same Parent Road ID
     first = c_a1.post(
         "/api/admin/inspections/assignments",
         json={
@@ -296,7 +296,7 @@ def test_duplicate_active_road_blocking_completion_release_and_concurrency(app, 
     assert first.status_code == 201
     asgn_id = first.get_json()["assignment"]["assignment_id"]
 
-    # Second active assignment with different case & spacing MUST FAIL with 409
+    # Second Pending assignment with same normalized road_id SUCCEEDS
     dup = c_a1.post(
         "/api/admin/inspections/assignments",
         json={
@@ -308,7 +308,8 @@ def test_duplicate_active_road_blocking_completion_release_and_concurrency(app, 
         },
         headers={"X-CSRF-Token": csrf_a1},
     )
-    assert dup.status_code == 409
+    assert dup.status_code == 201
+    assert dup.get_json()["assignment"]["status"] == ASSIGNMENT_STATUS_PENDING
 
     # Submit scheduled inspection for first assignment -> completes it & sets active_road_key=NULL
     start_res = c_eng_a1.post(

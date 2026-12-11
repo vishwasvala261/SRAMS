@@ -42,7 +42,6 @@ class InspectionAssignment(Base):
     __tablename__ = "inspection_assignments"
     __table_args__ = (
         UniqueConstraint("assignment_id", name="uq_assignments_assignment_id"),
-        UniqueConstraint("active_road_key", name="uq_assignments_active_road_key"),
         UniqueConstraint("completed_report_id", name="uq_assignments_completed_report_id"),
         Index("ix_assignments_department_id", "department_id"),
         Index("ix_assignments_engineer_id", "assigned_engineer_id"),

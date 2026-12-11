@@ -3,6 +3,7 @@ import {
   CircleMarker,
   GeoJSON,
   MapContainer,
+  Popup,
   ScaleControl,
   ZoomControl,
   useMap,
@@ -187,7 +188,17 @@ export default function GISMap({
               center={[pickedLocation.lat, pickedLocation.lon]}
               radius={8}
               pathOptions={{ color: '#0f766e', fillColor: '#14b8a6', fillOpacity: 0.9, weight: 2 }}
-            />
+            >
+              <Popup>
+                <div style={{ fontSize: '0.8rem', lineHeight: 1.45 }}>
+                  <strong>{pickedLocation.title || 'Inspection Pin'}</strong>
+                  <div>
+                    {Number(pickedLocation.lat).toFixed(6)}, {Number(pickedLocation.lon).toFixed(6)}
+                  </div>
+                  {pickedLocation.subtitle ? <div>{pickedLocation.subtitle}</div> : null}
+                </div>
+              </Popup>
+            </CircleMarker>
           )}
         <MapViewportController
           flyToTarget={flyToTarget}

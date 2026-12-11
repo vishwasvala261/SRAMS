@@ -3,8 +3,7 @@ Inspection Assignment Scheduling, Editing, Reassignment, History & Engineer Work
 
 Business Rules Enforced:
 - Exactly one currently assigned engineer per scheduled assignment.
-- Prevent repeat scheduling of the same normalized Road ID while an active assignment exists.
-- Completing an assignment releases `active_road_key` (set NULL) so historical re-scheduling works.
+- Multiple inspection assignments are permitted for the same normalized Road ID (including Pending assignments).
 - Administrator and assigned engineer must always belong to the same authenticated department.
 - All Administrators of a department (not Primary Admin only) can create and manage assignments.
 - Assigned Engineers can view/edit permitted details, reassign within their department, and start inspections.
@@ -12,17 +11,25 @@ Business Rules Enforced:
 - Independent inspections never complete assignments automatically.
 """
 
+import json
 import logging
+import math
 import uuid
 from datetime import datetime
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from shapely import wkt as shapely_wkt
 from sqlalchemy import inspect as sa_inspect, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from ..database import Database
-from ..gis.inspection_location import validate_inspection_location
+from ..gis.geometry_utils import point_to_line_distance_m
+from ..gis.inspection_location import (
+    corridor_in_authorized_regions,
+    segment_in_authorized_scope,
+    validate_inspection_location,
+)
 from ..models import (
     ASSIGNMENT_STATUS_COMPLETED,
     ASSIGNMENT_STATUS_PENDING,
@@ -32,6 +39,17 @@ from ..models import (
     Inspection,
     InspectionAssignment,
 )
+from ..models.gis import (
+    AdminRegion,
+    RoadCorridor,
+    RoadSegment,
+    RoadSegmentSource,
+    RoadWayMetadata,
+    has_road_corridor_schema,
+    road_segment_load_options,
+    safe_segment_road_id,
+)
+from .auth_service import resolve_department_gis_scope
 from ..utils.validators import normalized_road_key, validate_assignment_payload
 from .id_generation_service import (
     IST,
@@ -388,16 +406,15 @@ class AssignmentService:
                                 normalized_road_key(str(verified_road_id)) if verified_road_id else None
                             )
                         except ValueError as exc:
-                            raise AssignmentValidationError(
-                                str(exc), fields={"road_segment_id": str(exc)}
-                            ) from exc
+                            msg = str(exc)
+                            err_fields = {"road_segment_id": msg}
+                            if "road id" in msg.lower() or "corridor" in msg.lower():
+                                err_fields["road_id"] = msg
+                            raise AssignmentValidationError(msg, fields=err_fields) from exc
 
                     eng = self._resolve_department_engineer(
                         session, department_id, str(clean["assigned_engineer_id"])
                     )
-                    road_key = clean.get("normalized_road_id")
-                    if road_key:
-                        self._assert_no_duplicate_active_road(session, str(road_key))
 
                     assignment_id = ""
                     for _ in range(MAX_ID_COLLISION_SKIPS):
@@ -433,7 +450,7 @@ class AssignmentService:
                         created_by_admin_id=admin_id,
                         deadline=clean["deadline"],
                         status=ASSIGNMENT_STATUS_PENDING,
-                        active_road_key=str(road_key) if road_key else None,
+                        active_road_key=None,
                         created_at=now_naive,
                         updated_at=now_naive,
                     )
@@ -725,18 +742,11 @@ class AssignmentService:
 
         if "road_id" in clean and clean["road_id"] != asgn.road_id:
             next_road_key = clean.get("normalized_road_id")
-            if not is_completed and next_road_key:
-                self._assert_no_duplicate_active_road(
-                    session,
-                    str(next_road_key),
-                    exclude_assignment_id=asgn.assignment_id,
-                )
             old_values["road_id"] = asgn.road_id
             new_values["road_id"] = clean["road_id"]
             asgn.road_id = str(clean["road_id"]) if clean["road_id"] else None
             asgn.normalized_road_id = str(next_road_key) if next_road_key else None
-            if not is_completed:
-                asgn.active_road_key = str(next_road_key) if next_road_key else None
+            asgn.active_road_key = None
 
         location_fields = (
             "road_segment_id", "latitude", "longitude", "location_match_status",
@@ -1216,4 +1226,464 @@ class AssignmentService:
                 ]
         except SQLAlchemyError as exc:
             logger.exception("Error listing department peer engineers")
+            raise AssignmentUnavailableError() from exc
+
+    @staticmethod
+    def _resolve_segment_coordinates(
+        seg: RoadSegment,
+        preferred_assignment: Optional[InspectionAssignment] = None,
+    ) -> Optional[Dict[str, object]]:
+        """Resolve valid WGS84 coordinates and location metadata within 35 m of `seg.geometry`."""
+        seg_geom = None
+        if seg.geometry:
+            try:
+                seg_geom = shapely_wkt.loads(seg.geometry)
+            except Exception:
+                seg_geom = None
+
+        if (
+            preferred_assignment is not None
+            and preferred_assignment.latitude is not None
+            and preferred_assignment.longitude is not None
+        ):
+            try:
+                lat = float(preferred_assignment.latitude)
+                lon = float(preferred_assignment.longitude)
+                if math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
+                    dist = 0.0
+                    valid_dist = True
+                    if seg_geom is not None and not seg_geom.is_empty:
+                        dist = point_to_line_distance_m(lon, lat, seg_geom)
+                        valid_dist = dist <= 35.0
+                    if valid_dist:
+                        return {
+                            "latitude": round(lat, 6),
+                            "longitude": round(lon, 6),
+                            "match_distance_m": round(float(dist), 2),
+                            "location": preferred_assignment.location or "",
+                            "admin_region_id": preferred_assignment.admin_region_id,
+                            "admin_region_name": preferred_assignment.admin_region_name,
+                        }
+            except (TypeError, ValueError):
+                pass
+
+        lat = None
+        lon = None
+        if seg_geom is not None and not seg_geom.is_empty:
+            try:
+                mid = seg_geom.interpolate(0.5, normalized=True)
+                lat, lon = float(mid.y), float(mid.x)
+            except Exception:
+                lat, lon = None, None
+
+        if lat is None or lon is None:
+            try:
+                lat = (float(seg.min_lat) + float(seg.max_lat)) / 2.0
+                lon = (float(seg.min_lon) + float(seg.max_lon)) / 2.0
+            except (TypeError, ValueError):
+                return None
+
+        if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+
+        return {
+            "latitude": round(lat, 6),
+            "longitude": round(lon, 6),
+            "match_distance_m": 0.0,
+            "location": "",
+            "admin_region_id": None,
+            "admin_region_name": None,
+        }
+
+    def list_assigned_roads(
+        self,
+        auth_user: Optional[Dict[str, object]],
+        *,
+        allowed_region_ids: Optional[Sequence[str]] = None,
+        query: str = "",
+        limit: int = 200,
+    ) -> Dict[str, object]:
+        """
+        Return distinct valid roads (`RoadCorridor`) that already have department
+        inspection assignments, enriched with canonical segments and coordinates.
+        """
+        if not isinstance(auth_user, dict):
+            raise AssignmentUnauthorizedError()
+        department_id = str(auth_user.get("department_id") or "").strip()
+        if not department_id:
+            raise AssignmentUnauthorizedError()
+
+        clean_query = str(query or "").strip().lower()
+        safe_limit = min(max(int(limit), 1), 500)
+
+        try:
+            with self._db.session() as session:
+                cached_tables = getattr(self, "_assigned_roads_tables_cache", None)
+                if cached_tables is not None:
+                    tables = cached_tables
+                else:
+                    insp = sa_inspect(session.get_bind())
+                    tables = set(insp.get_table_names())
+                    if (
+                        "inspection_assignments" not in tables
+                        or "road_corridors" not in tables
+                        or "road_segments" not in tables
+                    ):
+                        return {"items": [], "total": 0}
+                    seg_cols = {
+                        str(col.get("name", "")).lower() for col in insp.get_columns("road_segments")
+                    }
+                    if "road_id" not in seg_cols:
+                        return {"items": [], "total": 0}
+                    self._assigned_roads_tables_cache = tables
+
+                if allowed_region_ids is None:
+                    dept = session.execute(
+                        select(Department).where(Department.department_id == department_id)
+                    ).scalar_one_or_none()
+                    if dept is None:
+                        raise AssignmentUnauthorizedError()
+                    scope = resolve_department_gis_scope(session, dept)
+                    allowed_ids = [str(r) for r in (scope.get("authorized_region_ids") or []) if r]
+                else:
+                    allowed_ids = [str(r) for r in allowed_region_ids if r]
+
+                if not allowed_ids:
+                    return {
+                        "items": [],
+                        "total": 0,
+                        "jurisdiction_unmapped_in_gis": True,
+                    }
+
+                assignments = (
+                    session.execute(
+                        select(InspectionAssignment)
+                        .where(InspectionAssignment.department_id == department_id)
+                        .order_by(
+                            InspectionAssignment.created_at.desc(),
+                            InspectionAssignment.id.desc(),
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not assignments:
+                    return {"items": [], "total": 0}
+
+                direct_road_ids = list(
+                    dict.fromkeys(str(a.road_id).strip() for a in assignments if a.road_id and str(a.road_id).strip())
+                )
+                fallback_seg_ids = list(
+                    dict.fromkeys(
+                        str(a.road_segment_id).strip()
+                        for a in assignments
+                        if (not a.road_id or not str(a.road_id).strip())
+                        and a.road_segment_id
+                        and str(a.road_segment_id).strip()
+                    )
+                )
+
+                fallback_seg_to_road: Dict[str, str] = {}
+                if fallback_seg_ids:
+                    for seg_id, seg_road_id in session.execute(
+                        select(RoadSegment.segment_id, RoadSegment.road_id).where(
+                            RoadSegment.segment_id.in_(fallback_seg_ids),
+                            RoadSegment.active.is_(True),
+                            RoadSegment.road_id.is_not(None),
+                        )
+                    ).all():
+                        if seg_road_id:
+                            fallback_seg_to_road[str(seg_id)] = str(seg_road_id)
+
+                candidate_road_ids = list(
+                    dict.fromkeys(direct_road_ids + list(fallback_seg_to_road.values()))
+                )
+                if not candidate_road_ids:
+                    return {"items": [], "total": 0}
+
+                corridors_by_id: Dict[str, RoadCorridor] = {}
+                for corridor in (
+                    session.execute(
+                        select(RoadCorridor).where(
+                            RoadCorridor.road_id.in_(candidate_road_ids),
+                            RoadCorridor.active.is_(True),
+                        )
+                    )
+                    .scalars()
+                    .all()
+                ):
+                    if corridor_in_authorized_regions(corridor, allowed_ids):
+                        corridors_by_id[str(corridor.road_id)] = corridor
+
+                if not corridors_by_id:
+                    return {"items": [], "total": 0}
+
+                grouped_assignments: Dict[str, List[InspectionAssignment]] = {}
+                for asgn in assignments:
+                    raw_rid = str(asgn.road_id or "").strip()
+                    resolved_rid = (
+                        raw_rid
+                        if raw_rid
+                        else fallback_seg_to_road.get(str(asgn.road_segment_id or "").strip(), "")
+                    )
+                    if not resolved_rid or resolved_rid not in corridors_by_id:
+                        continue
+                    grouped_assignments.setdefault(resolved_rid, []).append(asgn)
+
+                if not grouped_assignments:
+                    return {"items": [], "total": 0}
+
+                valid_road_ids = list(grouped_assignments.keys())
+                all_segments = (
+                    session.execute(
+                        select(RoadSegment)
+                        .where(
+                            RoadSegment.road_id.in_(valid_road_ids),
+                            RoadSegment.active.is_(True),
+                            RoadSegment.network_layer == "motorable",
+                        )
+                        .order_by(RoadSegment.segment_key.asc(), RoadSegment.segment_id.asc())
+                    )
+                    .scalars()
+                    .all()
+                )
+
+                segments_by_road: Dict[str, List[RoadSegment]] = {}
+                authorized_segment_ids: List[str] = []
+                way_ids: set[int] = set()
+                region_ids: set[str] = set()
+
+                for seg in all_segments:
+                    seg_rid = safe_segment_road_id(seg)
+                    corridor = corridors_by_id.get(seg_rid or "")
+                    if corridor is None:
+                        continue
+                    if not segment_in_authorized_scope(session, seg, allowed_ids, corridor=corridor):
+                        continue
+                    segments_by_road.setdefault(corridor.road_id, []).append(seg)
+                    authorized_segment_ids.append(seg.segment_id)
+                    if seg.primary_osm_way_id:
+                        way_ids.add(int(seg.primary_osm_way_id))
+                    for rid in (
+                        seg.municipality_region_id,
+                        seg.subdistrict_region_id,
+                        seg.district_region_id,
+                        seg.state_region_id,
+                    ):
+                        if rid:
+                            region_ids.add(str(rid))
+
+                if not authorized_segment_ids:
+                    return {"items": [], "total": 0}
+
+                for road_asgns in grouped_assignments.values():
+                    for a in road_asgns:
+                        if a.admin_region_id:
+                            region_ids.add(str(a.admin_region_id))
+
+                way_meta_map: Dict[int, RoadWayMetadata] = {}
+                if way_ids and "road_way_metadata" in tables:
+                    for meta in (
+                        session.execute(
+                            select(RoadWayMetadata).where(RoadWayMetadata.osm_way_id.in_(list(way_ids)))
+                        )
+                        .scalars()
+                        .all()
+                    ):
+                        way_meta_map[int(meta.osm_way_id)] = meta
+
+                sources_by_segment: Dict[str, List[RoadSegmentSource]] = {}
+                if "road_segment_sources" in tables:
+                    for src in (
+                        session.execute(
+                            select(RoadSegmentSource).where(
+                                RoadSegmentSource.segment_id.in_(authorized_segment_ids)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    ):
+                        sources_by_segment.setdefault(str(src.segment_id), []).append(src)
+
+                region_names: Dict[str, str] = {}
+                if region_ids and "admin_regions" in tables:
+                    for reg_id, reg_name in session.execute(
+                        select(AdminRegion.region_id, AdminRegion.name).where(
+                            AdminRegion.region_id.in_(list(region_ids))
+                        )
+                    ).all():
+                        region_names[str(reg_id)] = str(reg_name)
+
+                items: List[Dict[str, object]] = []
+                for rid, road_asgns in grouped_assignments.items():
+                    corridor = corridors_by_id[rid]
+                    segs = segments_by_road.get(rid, [])
+                    if not segs:
+                        continue
+
+                    asgn_by_segment: Dict[str, InspectionAssignment] = {}
+                    for a in road_asgns:
+                        sid = str(a.road_segment_id or "").strip()
+                        if sid and sid not in asgn_by_segment:
+                            asgn_by_segment[sid] = a
+
+                    latest_asgn = road_asgns[0]
+                    segment_entries: List[Dict[str, object]] = []
+
+                    for seg in segs:
+                        pref_asgn = asgn_by_segment.get(seg.segment_id)
+                        coords = self._resolve_segment_coordinates(seg, preferred_assignment=pref_asgn)
+                        if coords is None:
+                            continue
+
+                        src_rows = sources_by_segment.get(seg.segment_id, [])
+                        osm_way_ids: List[int] = []
+                        if seg.primary_osm_way_id:
+                            osm_way_ids.append(int(seg.primary_osm_way_id))
+                        tag_name = None
+                        tag_highway = None
+                        for src in src_rows:
+                            if src.osm_way_id and int(src.osm_way_id) not in osm_way_ids:
+                                osm_way_ids.append(int(src.osm_way_id))
+                            if src.raw_tags_json and (not tag_name or not tag_highway):
+                                try:
+                                    parsed_tags = json.loads(src.raw_tags_json)
+                                    if isinstance(parsed_tags, dict):
+                                        tag_name = tag_name or parsed_tags.get("name")
+                                        tag_highway = tag_highway or parsed_tags.get("highway")
+                                except Exception:
+                                    pass
+
+                        meta = (
+                            way_meta_map.get(int(seg.primary_osm_way_id))
+                            if seg.primary_osm_way_id
+                            else None
+                        )
+                        seg_road_name = (
+                            (meta.name if meta and meta.name else None)
+                            or seg.road_name
+                            or corridor.road_name
+                            or seg.road_ref
+                            or (str(tag_name).strip() if tag_name else None)
+                            or "Unnamed verified road"
+                        )
+                        seg_road_type = (
+                            corridor.road_type
+                            or seg.highway
+                            or (str(tag_highway).strip() if tag_highway else None)
+                            or ""
+                        )
+
+                        seg_region_id = (
+                            coords.get("admin_region_id")
+                            or seg.municipality_region_id
+                            or seg.subdistrict_region_id
+                            or seg.district_region_id
+                            or seg.state_region_id
+                        )
+                        seg_region_name = (
+                            coords.get("admin_region_name")
+                            or (region_names.get(str(seg_region_id)) if seg_region_id else None)
+                        )
+                        loc_text = str(coords.get("location") or "").strip()
+                        if not loc_text:
+                            coord_str = f"{float(coords['latitude']):.6f}, {float(coords['longitude']):.6f}"
+                            loc_text = " · ".join(
+                                p for p in (seg_region_name or seg_road_name, coord_str) if p
+                            )
+
+                        segment_entries.append(
+                            {
+                                "segment_id": seg.segment_id,
+                                "road_segment_id": seg.segment_id,
+                                "segment_key": seg.segment_key,
+                                "road_name": seg_road_name,
+                                "road_ref": seg.road_ref,
+                                "road_type": seg_road_type,
+                                "segment_length_m": round(float(seg.segment_length_m or 0.0), 2),
+                                "latitude": coords["latitude"],
+                                "longitude": coords["longitude"],
+                                "location": loc_text[:255],
+                                "admin_region_id": str(seg_region_id) if seg_region_id else None,
+                                "admin_region_name": seg_region_name,
+                                "match_distance_m": coords["match_distance_m"],
+                                "previously_assigned": seg.segment_id in asgn_by_segment,
+                                "osm_way_ids": osm_way_ids,
+                            }
+                        )
+
+                    if not segment_entries:
+                        continue
+
+                    seg_by_id = {entry["segment_id"]: entry for entry in segment_entries}
+                    default_seg = None
+                    for a in road_asgns:
+                        a_sid = str(a.road_segment_id or "").strip()
+                        if a_sid and a_sid in seg_by_id:
+                            default_seg = seg_by_id[a_sid]
+                            break
+                    if default_seg is None:
+                        default_seg = segment_entries[0]
+
+                    corridor_road_name = (
+                        corridor.road_name
+                        or default_seg["road_name"]
+                        or latest_asgn.road_name
+                        or "Unnamed verified road"
+                    )
+                    corridor_road_type = corridor.road_type or default_seg["road_type"] or ""
+
+                    item = {
+                        "road_id": corridor.road_id,
+                        "road_code": corridor.road_code,
+                        "road_name": corridor_road_name,
+                        "road_type": corridor_road_type,
+                        "source_system": corridor.source_system,
+                        "external_road_id": corridor.external_road_id,
+                        "assignment_count": len(road_asgns),
+                        "has_active_assignment": any(
+                            a.status == ASSIGNMENT_STATUS_PENDING for a in road_asgns
+                        ),
+                        "last_assigned_at": self._format_iso(latest_asgn.created_at),
+                        "default_segment_id": default_seg["segment_id"],
+                        "road_segment_id": default_seg["segment_id"],
+                        "latitude": default_seg["latitude"],
+                        "longitude": default_seg["longitude"],
+                        "location": default_seg["location"],
+                        "admin_region_id": default_seg["admin_region_id"],
+                        "admin_region_name": default_seg["admin_region_name"],
+                        "match_distance_m": default_seg["match_distance_m"],
+                        "location_match_status": "matched",
+                        "location_source": "road_segment",
+                        "segment_count": len(segment_entries),
+                        "segments": segment_entries,
+                    }
+
+                    if clean_query:
+                        haystack = " ".join(
+                            str(v)
+                            for v in (
+                                item["road_name"],
+                                item["road_code"],
+                                item["road_id"],
+                                item["road_type"],
+                                item["location"],
+                            )
+                            if v
+                        ).lower()
+                        if clean_query not in haystack:
+                            continue
+
+                    items.append(item)
+                    if len(items) >= safe_limit:
+                        break
+
+                return {
+                    "items": items,
+                    "total": len(items),
+                }
+        except AssignmentError:
+            raise
+        except SQLAlchemyError as exc:
+            logger.exception("Error listing previously assigned roads (dept=%s)", department_id)
             raise AssignmentUnavailableError() from exc

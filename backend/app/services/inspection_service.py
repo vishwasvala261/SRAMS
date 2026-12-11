@@ -495,7 +495,8 @@ class InspectionService:
                 row = session.execute(
                     select(InspectionAssignment.assignment_id)
                     .where(
-                        InspectionAssignment.active_road_key == road_key,
+                        InspectionAssignment.normalized_road_id == road_key,
+                        InspectionAssignment.status == ASSIGNMENT_STATUS_PENDING,
                         InspectionAssignment.department_id == department_id,
                     )
                 ).first()
@@ -707,7 +708,8 @@ class InspectionService:
                         elif clean.get("road_id"):
                             warn_row = session.execute(
                                 select(InspectionAssignment.assignment_id).where(
-                                    InspectionAssignment.active_road_key == normalized_road_key(clean["road_id"]),
+                                    InspectionAssignment.normalized_road_id == normalized_road_key(clean["road_id"]),
+                                    InspectionAssignment.status == ASSIGNMENT_STATUS_PENDING,
                                     InspectionAssignment.department_id == department_id,
                                 )
                             ).first()
@@ -800,7 +802,8 @@ class InspectionService:
                     elif clean.get("road_id"):
                         warn_row = session.execute(
                             select(InspectionAssignment.assignment_id).where(
-                                InspectionAssignment.active_road_key == normalized_road_key(clean["road_id"]),
+                                InspectionAssignment.normalized_road_id == normalized_road_key(clean["road_id"]),
+                                InspectionAssignment.status == ASSIGNMENT_STATUS_PENDING,
                                 InspectionAssignment.department_id == department_id,
                             )
                         ).first()

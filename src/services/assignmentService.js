@@ -23,6 +23,15 @@ export class AssignmentApiError extends Error {
 
 async function apiFetch(url, options = {}) {
   const controller = new AbortController();
+  const externalSignal = options.signal;
+  const abortFromExternal = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', abortFromExternal, { once: true });
+    }
+  }
   const timerId = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     return await fetch(url, {
@@ -32,6 +41,9 @@ async function apiFetch(url, options = {}) {
     });
   } finally {
     globalThis.clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', abortFromExternal);
+    }
   }
 }
 
@@ -166,8 +178,9 @@ export async function createAdminAssignment(payload) {
   );
 }
 
-export async function validateAdminInspectionLocation(payload, { signal } = {}) {
-  const csrfToken = await ensureAdminCsrfToken();
+export async function validateAdminInspectionLocation(payload, { signal, role = 'admin' } = {}) {
+  const csrfToken =
+    role === 'engineer' ? await ensureEngineerCsrfToken() : await ensureAdminCsrfToken();
   let response;
   try {
     response = await fetch('/api/v1/inspection-locations/validate', {
@@ -198,6 +211,26 @@ export async function searchAdminInspectionLocations(query, { signal, internalOn
   });
   const body = await parseJsonResponse(response, 'Unable to search geographic areas right now.');
   return body.data;
+}
+
+export async function fetchAssignedRoads({ q = '', signal } = {}) {
+  const query = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
+  let response;
+  try {
+    response = await apiFetch(`/api/v1/assignments/assigned-roads${query}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new AssignmentApiError('Unable to load previously assigned roads right now.');
+  }
+  const body = await parseJsonResponse(
+    response,
+    'Unable to load previously assigned roads right now.'
+  );
+  return body.data || { items: [], total: 0 };
 }
 
 export async function updateAdminAssignment(assignmentId, payload) {

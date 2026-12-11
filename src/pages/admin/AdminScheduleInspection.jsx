@@ -7,7 +7,7 @@ import SearchableSelect from '../../components/admin/SearchableSelect.jsx';
 import { AdminUiIcon } from '../../components/Icons.jsx';
 import InspectionLocationPicker from '../../components/inspections/InspectionLocationPicker.jsx';
 import { fetchDepartmentEngineers } from '../../services/engineerService.js';
-import { createAdminAssignment } from '../../services/assignmentService.js';
+import { createAdminAssignment, fetchAssignedRoads } from '../../services/assignmentService.js';
 import '../../styles/adminDashboard.css';
 
 function getCurrentLocalDateTimeInput() {
@@ -21,6 +21,7 @@ function getCurrentLocalDateTimeInput() {
 const INITIAL_SCHEDULE_FORM = {
   roadId: '',
   roadName: '',
+  roadType: '',
   location: '',
   assignedEngineerId: '',
   deadline: ''
@@ -38,6 +39,11 @@ export default function AdminScheduleInspection() {
   const [engineers, setEngineers] = useState([]);
   const [loadingEngineers, setLoadingEngineers] = useState(true);
 
+  const [assignedRoads, setAssignedRoads] = useState([]);
+  const [loadingAssignedRoads, setLoadingAssignedRoads] = useState(true);
+  const [assignedRoadsError, setAssignedRoadsError] = useState('');
+  const [selectedAssignedRoad, setSelectedAssignedRoad] = useState(null);
+
   const [form, setForm] = useState(INITIAL_SCHEDULE_FORM);
   const [locationSelection, setLocationSelection] = useState(null);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
@@ -54,6 +60,26 @@ export default function AdminScheduleInspection() {
     [engineers]
   );
 
+  const assignedRoadOptions = useMemo(
+    () =>
+      assignedRoads.map((road) => ({
+        code: road.road_id,
+        name: road.road_code ? `${road.road_name} (${road.road_code})` : road.road_name,
+        road,
+        searchText: [
+          road.road_name,
+          road.road_code,
+          road.road_id,
+          road.road_type,
+          road.admin_region_name,
+          road.location
+        ]
+          .filter(Boolean)
+          .join(' ')
+      })),
+    [assignedRoads]
+  );
+
   const loadEngineers = useCallback(async () => {
     setLoadingEngineers(true);
     try {
@@ -66,11 +92,32 @@ export default function AdminScheduleInspection() {
     }
   }, []);
 
-  useEffect(() => {
-    if (user?.department_id) {
-      loadEngineers();
+  const loadAssignedRoads = useCallback(async (signal) => {
+    setLoadingAssignedRoads(true);
+    setAssignedRoadsError('');
+    try {
+      const data = await fetchAssignedRoads({ signal });
+      setAssignedRoads(Array.isArray(data?.items) ? data.items : []);
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setAssignedRoads([]);
+      setAssignedRoadsError(
+        err?.message || 'Unable to load previously assigned roads right now.'
+      );
+    } finally {
+      if (!signal?.aborted) {
+        setLoadingAssignedRoads(false);
+      }
     }
-  }, [user?.department_id, loadEngineers]);
+  }, []);
+
+  useEffect(() => {
+    if (!user?.department_id) return undefined;
+    const controller = new AbortController();
+    loadEngineers();
+    loadAssignedRoads(controller.signal);
+    return () => controller.abort();
+  }, [user?.department_id, loadEngineers, loadAssignedRoads]);
 
   useEffect(() => {
     globalThis.setTimeout(() => {
@@ -104,13 +151,81 @@ export default function AdminScheduleInspection() {
     });
   };
 
+  const applyAssignedSegment = (road, segment) => {
+    const roadName = segment.road_name || road.road_name || '';
+    const roadType = segment.road_type || road.road_type || '';
+    const locationText = segment.location || road.location || '';
+    setLocationSelection({
+      road_id: road.road_id,
+      road_code: road.road_code || null,
+      road_name: roadName,
+      road_type: roadType,
+      road_segment_id: segment.road_segment_id || segment.segment_id,
+      latitude: segment.latitude,
+      longitude: segment.longitude,
+      location: locationText,
+      location_match_status: 'matched',
+      location_source: 'road_segment',
+      admin_region_id: segment.admin_region_id || null,
+      admin_region_name: segment.admin_region_name || null,
+      match_distance_m: segment.match_distance_m ?? 0,
+      jurisdiction_valid: true
+    });
+    setForm((prev) => ({
+      ...prev,
+      roadId: road.road_id || '',
+      roadName,
+      roadType,
+      location: locationText
+    }));
+    setFormErrors((prev) => {
+      const next = { ...prev };
+      delete next.roadId;
+      delete next.roadName;
+      delete next.location;
+      return next;
+    });
+  };
+
+  const handleSelectAssignedRoad = (option) => {
+    const road = option?.road;
+    if (!road) return;
+    const segments = Array.isArray(road.segments) ? road.segments : [];
+    const defaultSeg =
+      segments.find((seg) => seg.segment_id === road.default_segment_id) || segments[0] || null;
+    if (!defaultSeg || !defaultSeg.segment_id) {
+      setSelectedAssignedRoad(null);
+      setLocationSelection(null);
+      setFormErrors((prev) => ({
+        ...prev,
+        roadId: 'Selected road has no active verifiable road segment. Please pick a location on the map.'
+      }));
+      return;
+    }
+    setSelectedAssignedRoad(road);
+    setSubmitError('');
+    applyAssignedSegment(road, defaultSeg);
+  };
+
+  const handleSelectAssignedSegment = (segmentId) => {
+    if (!selectedAssignedRoad) return;
+    const segments = Array.isArray(selectedAssignedRoad.segments)
+      ? selectedAssignedRoad.segments
+      : [];
+    const chosen = segments.find((seg) => seg.segment_id === segmentId);
+    if (!chosen) return;
+    applyAssignedSegment(selectedAssignedRoad, chosen);
+  };
+
   const handleClearLocation = () => {
+    setSelectedAssignedRoad(null);
     setLocationSelection(null);
     setForm((prev) => ({
       ...prev,
       roadId: '',
       roadName: '',
-      location: '',
+      roadType: '',
+      location: ''
     }));
   };
 
@@ -119,12 +234,14 @@ export default function AdminScheduleInspection() {
     const hasValidatedMapMatch = Boolean(
       locationSelection &&
         locationSelection.location_match_status === 'matched' &&
+        locationSelection.road_id &&
         locationSelection.road_segment_id &&
         locationSelection.latitude != null &&
         locationSelection.longitude != null
     );
     if (!hasValidatedMapMatch) {
-      errs.location = 'Pick and confirm a valid road location on the map.';
+      errs.location =
+        'Select a previously assigned road or pick and confirm a valid road location on the map.';
     }
 
     const roadName = form.roadName.trim();
@@ -200,6 +317,9 @@ export default function AdminScheduleInspection() {
         if (err.fieldErrors.road_id) mapped.roadId = err.fieldErrors.road_id;
         if (err.fieldErrors.road_name) mapped.roadName = err.fieldErrors.road_name;
         if (err.fieldErrors.location) mapped.location = err.fieldErrors.location;
+        if (err.fieldErrors.road_segment_id && !mapped.location) {
+          mapped.location = err.fieldErrors.road_segment_id;
+        }
         if (err.fieldErrors.assigned_engineer_id) {
           mapped.assignedEngineerId = err.fieldErrors.assigned_engineer_id;
         }
@@ -292,19 +412,53 @@ export default function AdminScheduleInspection() {
             <form className="srams-asgn-form-grid" onSubmit={handleScheduleSubmit} noValidate>
               <div className="form-field">
                 <label htmlFor="asgn-road-id">
-                  Parent Road ID
+                  Parent Road ID <span className="req-star">*</span>
                 </label>
                 <div className="srams-asgn-lookup-row">
-                  <input
-                    ref={roadIdInputRef}
+                  <SearchableSelect
                     id="asgn-road-id"
-                    type="text"
+                    triggerRef={roadIdInputRef}
+                    triggerTestId="schedule-road-id-input"
                     value={form.roadId}
-                    readOnly
-                    placeholder="Populated from map selection (if linked)"
-                    maxLength={64}
-                    aria-invalid={Boolean(formErrors.roadId)}
-                    data-testid="schedule-road-id-input"
+                    selectedLabel={
+                      locationSelection?.road_id
+                        ? locationSelection.road_code
+                          ? `${locationSelection.road_name || 'Selected road'} (${locationSelection.road_code}) · ${locationSelection.road_id}`
+                          : locationSelection.road_id
+                        : ''
+                    }
+                    options={assignedRoadOptions}
+                    placeholder="Select previously assigned road or pick on map"
+                    loadingText="Loading assigned roads..."
+                    emptyText={
+                      assignedRoadsError
+                        ? 'Unable to load assigned roads.'
+                        : 'No previously assigned roads available.'
+                    }
+                    noResultsText="No matching assigned roads found."
+                    isLoading={loadingAssignedRoads}
+                    hasError={Boolean(formErrors.roadId)}
+                    enableSearchThreshold={1}
+                    searchPlaceholder="Search by Road Name, Road Code, or Parent Road ID..."
+                    renderOption={(option) => {
+                      const r = option.road;
+                      return (
+                        <div className="srams-assigned-road-option">
+                          <div className="srams-assigned-road-primary">
+                            <span className="srams-assigned-road-name">{r.road_name}</span>
+                            {r.road_code && (
+                              <span className="srams-assigned-road-code">{r.road_code}</span>
+                            )}
+                          </div>
+                          <div className="srams-assigned-road-secondary">
+                            <span>Parent Road ID: {r.road_id}</span>
+                            {r.road_type && <span> · {r.road_type}</span>}
+                            {r.segment_count > 1 && <span> · {r.segment_count} segments</span>}
+                          </div>
+                        </div>
+                      );
+                    }}
+                    onSelect={handleSelectAssignedRoad}
                   />
                   <button
                     type="button"
@@ -327,6 +481,9 @@ export default function AdminScheduleInspection() {
                     </button>
                   )}
                 </div>
+                {assignedRoadsError && (
+                  <span className="srams-asgn-lookup-hint">{assignedRoadsError} You can still pick a road on the map.</span>
+                )}
                 {formErrors.roadId && <span className="field-error">{formErrors.roadId}</span>}
               </div>
 
@@ -339,13 +496,35 @@ export default function AdminScheduleInspection() {
                   type="text"
                   value={form.roadName}
                   readOnly
-                  placeholder="Populated from matched SRAMS road"
+                  placeholder="Populated from selected or matched SRAMS road"
                   maxLength={150}
                   aria-invalid={Boolean(formErrors.roadName)}
                   data-testid="schedule-road-name-input"
                 />
                 {formErrors.roadName && <span className="field-error">{formErrors.roadName}</span>}
               </div>
+
+              {selectedAssignedRoad?.segments?.length > 1 && (
+                <div className="form-field srams-asgn-span-2">
+                  <label htmlFor="asgn-road-segment-select">
+                    Road Segment ({selectedAssignedRoad.segments.length} segments on this road)
+                  </label>
+                  <select
+                    id="asgn-road-segment-select"
+                    value={locationSelection?.road_segment_id || ''}
+                    onChange={(e) => handleSelectAssignedSegment(e.target.value)}
+                    data-testid="schedule-road-segment-select"
+                  >
+                    {selectedAssignedRoad.segments.map((seg, idx) => (
+                      <option key={seg.segment_id} value={seg.segment_id}>
+                        {`Segment ${idx + 1}: ${seg.segment_id}`}
+                        {seg.segment_length_m ? ` (${seg.segment_length_m} m)` : ''}
+                        {seg.previously_assigned ? ' — Previously assigned' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="form-field srams-asgn-span-2">
                 <label htmlFor="asgn-location">
@@ -356,16 +535,38 @@ export default function AdminScheduleInspection() {
                   type="text"
                   value={form.location}
                   readOnly
-                  placeholder="Click 'Pick on Map' to drop a pin on an active SRAMS road"
+                  placeholder="Select an existing road above or click 'Pick on Map' to drop a pin"
                   maxLength={255}
                   aria-invalid={Boolean(formErrors.location)}
                   data-testid="schedule-location-input"
                 />
                 {locationSelection && (
-                  <span className="srams-asgn-lookup-hint" data-testid="road-lookup-feedback">
-                    Segment {locationSelection.road_segment_id} · {Number(locationSelection.latitude).toFixed(6)}, {Number(locationSelection.longitude).toFixed(6)}
-                    {locationSelection.match_distance_m != null ? ` · ${locationSelection.match_distance_m} m` : ''}
-                  </span>
+                  <div className="srams-asgn-road-details" data-testid="selected-road-details">
+                    <span className="srams-asgn-lookup-hint" data-testid="road-lookup-feedback">
+                      <strong>Segment:</strong> {locationSelection.road_segment_id}
+                      {' · '}
+                      <strong>Road Type:</strong> {locationSelection.road_type || form.roadType || '—'}
+                      {locationSelection.road_code ? (
+                        <>
+                          {' · '}
+                          <strong>Code:</strong> {locationSelection.road_code}
+                        </>
+                      ) : null}
+                      {' · '}
+                      <strong>Coordinates:</strong> {Number(locationSelection.latitude).toFixed(6)},{' '}
+                      {Number(locationSelection.longitude).toFixed(6)}
+                      {locationSelection.admin_region_name ? (
+                        <>
+                          {' · '}
+                          <strong>Jurisdiction:</strong> {locationSelection.admin_region_name}
+                        </>
+                      ) : null}
+                      {locationSelection.match_distance_m != null &&
+                      locationSelection.location_source === 'map_pin'
+                        ? ` · ${locationSelection.match_distance_m} m`
+                        : ''}
+                    </span>
+                  </div>
                 )}
                 {formErrors.location && <span className="field-error">{formErrors.location}</span>}
               </div>
@@ -376,6 +577,7 @@ export default function AdminScheduleInspection() {
                 </label>
                 <SearchableSelect
                   id="asgn-engineer-select"
+                  triggerTestId="schedule-engineer-select"
                   value={form.assignedEngineerId}
                   options={engineerOptions}
                   placeholder="Select department Civil Engineer"
@@ -385,6 +587,9 @@ export default function AdminScheduleInspection() {
                   hasError={Boolean(formErrors.assignedEngineerId)}
                   enableSearchThreshold={1}
                   searchPlaceholder="Search engineer by name or ID..."
+                  placement="top"
+                  usePortal
+                  popoverClassName="srams-asgn-popover"
                   onSelect={(opt) => handleFieldChange('assignedEngineerId', opt.code)}
                 />
                 {formErrors.assignedEngineerId && (
@@ -434,14 +639,20 @@ export default function AdminScheduleInspection() {
       </div>
       <InspectionLocationPicker
         open={showLocationPicker}
+        useDashboardMapConfig
         initialSelection={locationSelection}
         onClose={() => setShowLocationPicker(false)}
         onConfirm={(selected) => {
-          setLocationSelection(selected);
+          setSelectedAssignedRoad(null);
+          setLocationSelection({
+            ...selected,
+            location_source: selected.location_source || 'map_pin',
+          });
           setForm((prev) => ({
             ...prev,
             roadId: selected.road_id || '',
             roadName: selected.road_name || '',
+            roadType: selected.road_type || '',
             location: selected.location || '',
           }));
           setFormErrors((prev) => {

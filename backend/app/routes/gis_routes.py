@@ -56,6 +56,7 @@ from ..gis.osm_road_discovery import OSMDiscoveryError, discover_roads
 from ..gis.inspection_location import validate_inspection_location
 from ..models import Department, Engineer
 from ..models.auth_roles import CivilEngineer, RoadMaintenanceAction
+from ..services.assignment_service import AssignmentError
 from ..services.auth_service import AuthError, extract_bearer_token, resolve_department_gis_scope
 from ..utils.session_manager import (
     MUTATING_METHODS,
@@ -298,7 +299,9 @@ def validate_inspection_location_point():
     if db is None:
         return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
     try:
-        principal = _resolve_staff_principal_from_request(required_roles=("administration",), optional=False)
+        principal = _resolve_staff_principal_from_request(
+            required_roles=("administration", "civil_engineer"), optional=False
+        )
     except AuthError as exc:
         return _err(exc.status, exc.code, exc.message)
     payload = request.get_json(silent=True)
@@ -310,7 +313,7 @@ def validate_inspection_location_point():
             select(Department).where(Department.department_id == department_id)
         ).scalar_one_or_none()
         if department is None:
-            return _err(403, "JURISDICTION_UNAVAILABLE", "Administrator jurisdiction could not be verified.")
+            return _err(403, "JURISDICTION_UNAVAILABLE", "Staff jurisdiction could not be verified.")
         manual_pin = {
             "latitude": payload.get("latitude"),
             "longitude": payload.get("longitude"),
@@ -334,6 +337,50 @@ def validate_inspection_location_point():
         "longitude": validated["longitude"],
         "location_match_status": "unmatched",
     })
+
+
+@bp.get("/assignments/assigned-roads")
+def list_assigned_roads_for_assignments():
+    """Return distinct valid roads that already have department inspection assignments."""
+    db = _db_session_or_error()
+    if db is None:
+        return _err(503, "SERVICE_UNAVAILABLE", "GIS database is not configured.")
+    try:
+        principal = _resolve_staff_principal_from_request(required_roles=("administration",), optional=False)
+    except AuthError as exc:
+        return _err(exc.status, exc.code, exc.message)
+
+    query_text = request.args.get("q", "").strip()
+    if len(query_text) > 150:
+        return _err(400, "INVALID_QUERY", "Search query must be 150 characters or fewer.")
+    try:
+        limit = min(max(int(request.args.get("limit", "200")), 1), 500)
+    except ValueError:
+        return _err(400, "INVALID_LIMIT", "Invalid limit parameter.")
+
+    allowed_region_ids = _extract_authorized_region_ids(principal)
+    assignments_svc = current_app.extensions["srams"]["assignments"]
+    try:
+        data = assignments_svc.list_assigned_roads(
+            principal,
+            allowed_region_ids=allowed_region_ids,
+            query=query_text,
+            limit=limit,
+        )
+    except AssignmentError as exc:
+        return _err(exc.status, exc.code, exc.message)
+    except Exception:
+        current_app.logger.exception("Unexpected error loading assigned roads")
+        return _err(
+            500,
+            "ASSIGNED_ROADS_LOAD_FAILED",
+            "Unable to load previously assigned roads right now.",
+        )
+
+    data["authorized_jurisdiction"] = principal.get("governing_body_name")
+    resp = _ok(data)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @bp.get("/regions")

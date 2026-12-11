@@ -4044,7 +4044,8 @@
   align-items: center;
 }
 
-.srams-asgn-lookup-row input {
+.srams-asgn-lookup-row input,
+.srams-asgn-lookup-row .directory-select {
   flex: 1;
   min-width: 0;
 }
@@ -4059,6 +4060,48 @@
   margin-top: 0.35rem;
   font-size: 0.78rem;
   color: var(--text-secondary);
+}
+
+.srams-assigned-road-option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.srams-assigned-road-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.srams-assigned-road-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.srams-assigned-road-code {
+  display: inline-block;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(42, 123, 118, 0.12);
+  color: #1f6460;
+}
+
+[data-theme='dark'] .srams-assigned-road-code {
+  background: rgba(42, 123, 118, 0.28);
+  color: #8be0d9;
+}
+
+.srams-assigned-road-secondary {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.srams-asgn-road-details {
+  margin-top: 0.25rem;
 }
 
 .srams-asgn-form-footer {
@@ -4494,6 +4537,33 @@
   margin: 0;
 }
 
+.srams-asgn-workspace .directory-search-input,
+.srams-asgn-modal .directory-search-input,
+.srams-asgn-popover .directory-search-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0.45rem 0.78rem;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background-color: var(--bg-input, #ffffff);
+  color: var(--text-primary);
+  font-family: 'Montserrat', var(--font-sans, 'Inter', sans-serif);
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.srams-asgn-popover .directory-search-input:focus {
+  outline: none;
+  border-color: var(--accent-teal);
+  box-shadow: 0 0 0 3px rgba(42, 123, 118, 0.16);
+}
+
+[data-theme='dark'] .srams-asgn-popover .directory-search-input {
+  border-color: #394b5d;
+  background-color: var(--bg-input, #141e27);
+  color: var(--text-primary, #f1f5f9);
+}
+
 .srams-asgn-workspace .form-field input:not([type='checkbox']):not([type='radio']),
 .srams-asgn-workspace .form-field select,
 .srams-asgn-workspace .directory-select-trigger,
@@ -4806,6 +4876,70 @@
 }
 .srams-location-picker-header h2 { margin: 0; }
 .srams-location-picker-header p { margin: .35rem 0 0; color: var(--text-secondary); }
+.srams-picker-coord-bar {
+  margin: 0.75rem 0 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.srams-picker-coord-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.srams-picker-coord-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-heading, var(--text-primary));
+  white-space: nowrap;
+}
+.srams-picker-coord-input-group {
+  display: flex;
+  flex: 1 1 280px;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+.srams-picker-coord-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0.42rem 0.75rem;
+  border-radius: 8px;
+  border: 1.5px solid #cbd5e1;
+  background-color: var(--bg-input, #ffffff);
+  color: var(--text-primary);
+  font-size: 0.86rem;
+}
+.srams-picker-coord-input:focus {
+  outline: none;
+  border-color: var(--accent-teal);
+  box-shadow: 0 0 0 3px rgba(42, 123, 118, 0.16);
+}
+.srams-picker-coord-input.has-error {
+  border-color: var(--danger-solid, #c4322b);
+  box-shadow: 0 0 0 2px rgba(196, 50, 43, 0.12);
+}
+[data-theme='dark'] .srams-picker-coord-input {
+  border-color: #394b5d;
+  background-color: var(--bg-input, #141e27);
+  color: var(--text-primary, #f1f5f9);
+}
+.srams-coord-search-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 38px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.srams-picker-coord-error {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--danger-solid, #c4322b);
+}
 .srams-location-picker-search { max-height: 255px; overflow: auto; margin: .85rem 0; }
 .srams-location-picker-search form > label { display:block; font-weight:600; margin-bottom:.35rem; }
 .srams-location-search-row { display:flex; gap:.5rem; }
