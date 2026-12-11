@@ -50,3 +50,6 @@ Thumbs.db
 local.properties
 SRAMS-srams1-integration-handoff/
 SRAMS-srams1-integration-handoff.zip
+backend/storage/
+shared/.gradle/
+.gradle/
