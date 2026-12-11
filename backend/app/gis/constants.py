@@ -110,7 +110,16 @@ INDIA_INITIAL_ZOOM = 5
 SEGMENTATION_METHOD_VERSION = "srams-seg-v1"
 ASSESSMENT_ALGORITHM_VERSION = "srams-rhi-v2"
 PRIVACY_PROCESSOR_VERSION = "opencv-haar-plate-v2"
-AI_DAMAGE_MODEL_VERSION = "yolov8s-rdd2022"
+AI_DAMAGE_MODEL_VERSION = "yolov8n-srams-v1"
+
+# Experimental class-specific YOLOv8n confidence thresholds derived from exploratory
+# test-set curves; recalibrate using validation data before final performance reporting.
+DEFAULT_AI_CLASS_THRESHOLDS = {
+    0: 0.357,  # pothole
+    1: 0.475,  # alligator_cracking
+    2: 0.285,  # lateral_cracking
+    3: 0.293,  # longitudinal_cracking
+}
 
 # Multi-factor Road Health Index (RHI v2) explicit normalized weights
 RHI_WEIGHTS = {

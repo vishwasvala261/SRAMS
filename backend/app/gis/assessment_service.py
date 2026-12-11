@@ -55,6 +55,21 @@ SEVERITY_SCORES = {
     "critical": 4.0,
 }
 
+_FALLBACK_SEVERITY_100 = {
+    "low": 25.0,
+    "moderate": 55.0,
+    "medium": 55.0,
+    "high": 85.0,
+    "severe": 91.0,
+    "critical": 95.0,
+}
+
+RPS_WEIGHTS = {
+    "E": 0.53,  # Independent engineer assessment (0-100)
+    "M": 0.27,  # AI model severity assessment (0-100)
+    "U": 0.20,  # Public / user report score (0-100)
+}
+
 _SURFACE_VULNERABILITY = {
     "concrete": 0.10,
     "pcc": 0.10,
@@ -300,6 +315,114 @@ def _rhi_grade(score: Optional[float]) -> str:
     return "F"
 
 
+def _detection_severity_100(det: AiDetectionResult) -> float:
+    score = getattr(det, "severity_score", None)
+    if score is not None and math.isfinite(float(score)):
+        return max(0.0, min(100.0, float(score)))
+    return _FALLBACK_SEVERITY_100.get(str(det.severity or "").strip().lower(), 25.0)
+
+
+def _normalize_severity_band(det: AiDetectionResult, score_100: float) -> str:
+    raw = str(det.severity or "").strip().lower()
+    if raw in {"low"}:
+        return "Low"
+    if raw in {"medium", "moderate"}:
+        return "Medium"
+    if raw in {"high", "severe", "critical"}:
+        return "High"
+    if score_100 < 40.0:
+        return "Low"
+    if score_100 < 70.0:
+        return "Medium"
+    return "High"
+
+
+def aggregate_segment_ai_detections(
+    detections: List[AiDetectionResult],
+    report_to_group: Dict[str, str],
+) -> Dict[str, Any]:
+    """
+    Aggregate AI detections at the road-segment level.
+
+    Deduplicates overlapping detections of the same damage category within the same
+    report/duplicate cluster (retaining the highest-severity instance) so multiple
+    overlapping photos of one defect are not double-counted, and preserves maximum
+    severity so a serious pothole is never diluted by low-severity photographs.
+    """
+    deduped: Dict[Tuple[str, str], AiDetectionResult] = {}
+    for det in detections:
+        grp = report_to_group.get(det.report_id, det.report_id)
+        dtype = str(det.damage_type or "unknown").strip().lower()
+        key = (grp, dtype)
+        prev = deduped.get(key)
+        if prev is None:
+            deduped[key] = det
+        else:
+            prev_key = (_detection_severity_100(prev), float(prev.confidence or 0.0))
+            curr_key = (_detection_severity_100(det), float(det.confidence or 0.0))
+            if curr_key > prev_key:
+                deduped[key] = det
+
+    deduped_list = list(deduped.values())
+    category_counts: Dict[str, int] = {
+        "pothole": 0,
+        "alligator_cracking": 0,
+        "lateral_cracking": 0,
+        "longitudinal_cracking": 0,
+    }
+    severity_counts: Dict[str, int] = {"Low": 0, "Medium": 0, "High": 0}
+    scores: List[float] = []
+
+    for det in deduped_list:
+        dtype = str(det.damage_type or "other").strip().lower()
+        category_counts[dtype] = category_counts.get(dtype, 0) + 1
+        s100 = _detection_severity_100(det)
+        scores.append(s100)
+        band = _normalize_severity_band(det, s100)
+        severity_counts[band] = severity_counts.get(band, 0) + 1
+
+    max_sev = round(max(scores), 2) if scores else 0.0
+    avg_sev = round(sum(scores) / len(scores), 2) if scores else 0.0
+
+    return {
+        "max_severity_score": max_sev,
+        "avg_severity_score": avg_sev,
+        "category_counts": category_counts,
+        "severity_counts": severity_counts,
+        "raw_detection_count": len(detections),
+        "deduplicated_detection_count": len(deduped_list),
+        "deduplication_applied": len(deduped_list) < len(detections),
+    }
+
+
+def compute_maintenance_rps(
+    engineer_score_e: float,
+    model_severity_m: float,
+    public_report_score_u: float,
+) -> Dict[str, Any]:
+    """
+    Compute SRAMS Maintenance Priority Score:
+        RPS = 0.53 * E + 0.27 * M + 0.20 * U
+    keeping engineer assessment (E), AI model severity (M), and public report score (U)
+    strictly separated without double-counting.
+    """
+    e_val = max(0.0, min(100.0, float(engineer_score_e)))
+    m_val = max(0.0, min(100.0, float(model_severity_m)))
+    u_val = max(0.0, min(100.0, float(public_report_score_u)))
+    rps = round(
+        max(0.0, min(100.0, (RPS_WEIGHTS["E"] * e_val) + (RPS_WEIGHTS["M"] * m_val) + (RPS_WEIGHTS["U"] * u_val))),
+        2,
+    )
+
+    return {
+        "rps_score": rps,
+        "engineer_score_e": round(e_val, 2),
+        "model_severity_m": round(m_val, 2),
+        "public_report_score_u": round(u_val, 2),
+        "weights": dict(RPS_WEIGHTS),
+    }
+
+
 def _fetch_maintenance_actions(session: Session, segment_id: str) -> List[RoadMaintenanceAction]:
     try:
         insp = sa_inspect(session.get_bind())
@@ -427,9 +550,17 @@ def compute_segment_rhi_breakdown(
 
     valid_groups = len(active_groups_map)
 
+    active_ai_detections = [det for grp_dets in active_groups_map.values() for det in grp_dets]
+    ai_aggregation = aggregate_segment_ai_detections(active_ai_detections, report_to_group)
+
+    unique_report_clusters = len({report_to_group.get(r.report_id, r.report_id) for r in reports})
+    public_report_score_u = min(100.0, float(unique_report_clusters) * 25.0) if reports else 0.0
+    model_severity_m = float(ai_aggregation["max_severity_score"])
+
     if not has_engineer_verification and valid_groups == 0:
         evidence_cls = "citizen_complaint_only" if (reports or citizen_tags) else "unverified"
         status_out = ASSESSMENT_INSUFFICIENT if (reports or citizen_tags) else ASSESSMENT_UNVERIFIED
+        rps_breakdown = compute_maintenance_rps(0.0, 0.0, public_report_score_u)
         return {
             "algorithm_version": ASSESSMENT_ALGORITHM_VERSION,
             "rhi_score": None,
@@ -445,6 +576,8 @@ def compute_segment_rhi_breakdown(
             "citizen_tag_count": len(citizen_tags),
             "unique_damage_groups": 0,
             "maintenance_actions_count": len(maintenance_actions),
+            "ai_aggregation": ai_aggregation,
+            "rps_breakdown": rps_breakdown,
             "weights": dict(RHI_WEIGHTS),
             "factors": [
                 {
@@ -517,15 +650,15 @@ def compute_segment_rhi_breakdown(
 
     assessment_status = ASSESSMENT_VERIFIED if has_engineer_verification else ASSESSMENT_AI_ESTIMATED
 
-    # Separate Priority Score (urgency: higher = repair first) combining condition, RHI deficit, road class, backlog
-    condition_base = {CONDITION_RED: 48.0, CONDITION_YELLOW: 24.0, CONDITION_GREEN: 5.0}[condition]
-    rhi_deficit_component = ((100.0 - rhi_score) / 100.0) * 20.0
-    importance_component = importance_val * 22.0
-    backlog_component = min(10.0, (valid_groups * 3.0) + (4.0 if has_overdue_maintenance else 0.0))
-    priority_score = round(
-        max(0.0, min(100.0, condition_base + rhi_deficit_component + importance_component + backlog_component)),
-        2,
+    # Separate Maintenance Priority Score: RPS = 0.53*E + 0.27*M + 0.20*U
+    # E (engineer), M (model severity), and U (public report score) remain strictly independent.
+    engineer_score_e = {"red": 90.0, "yellow": 50.0, "green": 10.0}.get(verified_cond or "", 0.0)
+    rps_breakdown = compute_maintenance_rps(
+        engineer_score_e=engineer_score_e,
+        model_severity_m=model_severity_m,
+        public_report_score_u=public_report_score_u,
     )
+    priority_score = rps_breakdown["rps_score"]
 
     if priority_score >= 75.0:
         priority = PRIORITY_CRITICAL
@@ -535,6 +668,8 @@ def compute_segment_rhi_breakdown(
         priority = PRIORITY_MEDIUM
     else:
         priority = PRIORITY_LOW
+
+    importance_component = importance_val * 22.0
 
     return {
         "algorithm_version": ASSESSMENT_ALGORITHM_VERSION,
@@ -551,6 +686,8 @@ def compute_segment_rhi_breakdown(
         "citizen_tag_count": len(citizen_tags),
         "unique_damage_groups": valid_groups,
         "maintenance_actions_count": len(maintenance_actions),
+        "ai_aggregation": ai_aggregation,
+        "rps_breakdown": rps_breakdown,
         "weights": dict(RHI_WEIGHTS),
         "factors": [
             {

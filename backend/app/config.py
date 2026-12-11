@@ -250,13 +250,24 @@ class Config:
     gis_osm_discovery_timeout_seconds: float = 12.0
     gis_osm_discovery_user_agent: str = "SRAMS-Road-Discovery/1.0"
 
-    # AI Road Damage Detection (YOLOv8)
+    # AI Road Damage Detection (YOLOv8n custom road damage model)
     ai_damage_enabled: bool = True
     ai_damage_model_path: str = field(
-        default_factory=lambda: os.path.join(BACKEND_DIR, "ai_models", "rdd2022_yolov8s.onnx")
+        default_factory=lambda: os.path.join(BACKEND_DIR, "ai_models", "best.pt")
     )
-    ai_damage_confidence_threshold: float = 0.25
+    # Lower global inference threshold for two-stage per-class filtering.
+    # Experimental class thresholds were derived from exploratory test-set curves
+    # and should be recalibrated using validation data before final reporting.
+    ai_damage_confidence_threshold: float = 0.20
     ai_damage_iou_threshold: float = 0.45
+    ai_damage_class_thresholds: Dict[int, float] = field(
+        default_factory=lambda: {
+            0: 0.357,
+            1: 0.475,
+            2: 0.285,
+            3: 0.293,
+        }
+    )
 
     @property
     def permanent_session_lifetime(self) -> timedelta:
@@ -364,6 +375,14 @@ class Config:
         cfg.ai_damage_iou_threshold = float(
             os.environ.get("SRAMS_AI_IOU_THRESHOLD", str(cfg.ai_damage_iou_threshold))
         )
+        raw_cls_thresh = os.environ.get("SRAMS_AI_CLASS_THRESHOLDS", "").strip()
+        if raw_cls_thresh:
+            import json as _json
+            parsed = _json.loads(raw_cls_thresh)
+            if isinstance(parsed, dict):
+                cfg.ai_damage_class_thresholds = {
+                    int(k): float(v) for k, v in parsed.items()
+                }
         cfg.rate_limit_enabled = _is_truthy(
             os.environ.get("SRAMS_RATE_LIMIT_ENABLED", "true"), default=True
         )

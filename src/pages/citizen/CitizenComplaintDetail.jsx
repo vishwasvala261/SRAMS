@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import Navbar from '../../components/Navbar.jsx';
+import AiDetectionOverlayCard from '../../components/gis/AiDetectionOverlayCard.jsx';
 import { RouteLink } from '../../router.jsx';
 import {
   addComplaintComment,
@@ -115,6 +116,14 @@ export default function CitizenComplaintDetail({ reportId }) {
                       <strong>GIS Road Match:</strong>{' '}
                       {complaint.road_name || complaint.matching_status}
                       {complaint.match_distance_m != null ? ` (${complaint.match_distance_m.toFixed(1)} m)` : ''}
+                      {complaint.segment_id && (
+                        <>
+                          {' · '}
+                          <RouteLink to={`/gis?segment_id=${encodeURIComponent(complaint.segment_id)}`}>
+                            View on GIS Map
+                          </RouteLink>
+                        </>
+                      )}
                     </div>
                     <div className="col-md-4">
                       <strong>Privacy Status:</strong> {complaint.privacy_status}
@@ -141,18 +150,22 @@ export default function CitizenComplaintDetail({ reportId }) {
                   </div>
                   {complaint.attachments?.length ? (
                     <div className="row g-3">
-                      {complaint.attachments.map((att) => (
-                        <div className="col-sm-6 col-md-4" key={att.attachment_id}>
-                          <div className="border rounded p-2">
-                            <img
-                              src={att.url}
-                              alt={att.original_filename}
-                              style={{ width: '100%', height: '160px', objectFit: 'cover', borderRadius: '6px' }}
+                      {complaint.attachments.map((att, idx) => {
+                        const imageDets = (complaint.ai_detections || []).filter((d) => {
+                          if (d.attachment_id) return d.attachment_id === att.attachment_id;
+                          return idx === 0;
+                        });
+                        return (
+                          <div className="col-sm-6 col-md-4" key={att.attachment_id}>
+                            <AiDetectionOverlayCard
+                              imageUrl={att.url}
+                              altText={att.original_filename}
+                              filename={att.original_filename}
+                              detections={imageDets}
                             />
-                            <div className="small text-truncate mt-1">{att.original_filename}</div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="text-muted mb-0">No photographs attached yet.</p>

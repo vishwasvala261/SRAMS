@@ -116,8 +116,18 @@ def _serialize_ai_detection(det: AiDetectionResult) -> Dict[str, object]:
             bbox_parsed = det.bounding_box
     return {
         "detection_id": det.detection_id,
+        "report_id": det.report_id,
+        "attachment_id": getattr(det, "attachment_id", None),
+        "image_location": getattr(det, "image_location", None),
+        "segment_id": getattr(det, "segment_id", None),
+        "latitude": getattr(det, "latitude", None),
+        "longitude": getattr(det, "longitude", None),
+        "class_id": getattr(det, "class_id", None),
         "damage_type": det.damage_type,
         "severity": det.severity,
+        "severity_score": getattr(det, "severity_score", None),
+        "extent": getattr(det, "extent", None),
+        "area_percentage": getattr(det, "area_percentage", None),
         "confidence": round(float(det.confidence or 0.0), 4),
         "bounding_box": bbox_parsed,
         "model_version": det.model_version,
@@ -1946,11 +1956,24 @@ def create_citizen_report():
 
     cfg = current_app.extensions["srams"]["config"]
     image_bytes: Optional[bytes] = None
+    uploaded_images: List[Tuple[str, bytes]] = []
     if request.content_type and "multipart/form-data" in request.content_type:
         data = request.form.to_dict()
-        file_obj = request.files.get("image")
-        if file_obj is not None:
-            image_bytes = file_obj.read()
+        file_objs = (
+            request.files.getlist("images")
+            or request.files.getlist("photographs")
+            or request.files.getlist("attachments")
+            or request.files.getlist("image")
+        )
+        for idx, file_obj in enumerate(file_objs):
+            if file_obj is None:
+                continue
+            raw = file_obj.read()
+            if raw:
+                fname = getattr(file_obj, "filename", None) or f"image_{idx + 1}.jpg"
+                uploaded_images.append((fname, raw))
+        if uploaded_images:
+            image_bytes = uploaded_images[0][1]
     else:
         data = request.get_json(silent=True) or {}
 
@@ -1996,7 +2019,7 @@ def create_citizen_report():
     issue_type = str(data.get("issue_type", "")).strip().lower()
     if issue_type and issue_type not in VALID_ISSUE_TYPES:
         return _err(400, "INVALID_ISSUE_TYPE", "Invalid issue_type category.")
-    if image_bytes is not None and len(image_bytes) > cfg.max_image_upload_bytes:
+    if any(len(raw) > cfg.max_image_upload_bytes for _, raw in uploaded_images):
         return _err(413, "IMAGE_TOO_LARGE", "Uploaded photograph exceeds 10 MB size limit.")
     detections_input = data.get("detections") if isinstance(data, dict) else None
 
@@ -2066,48 +2089,80 @@ def create_citizen_report():
                 )
 
             ai_records: List[AiDetectionResult] = []
+            per_image_results: List[Dict[str, object]] = []
             ai_status = "skipped_no_image"
             ai_backend: Optional[str] = None
             ai_model_version = "none"
             ai_inference_ms = 0.0
 
-            if image_bytes:
+            if uploaded_images:
                 if priv_rec.status == "failed":
                     ai_status = "skipped_privacy_failed"
                 else:
-                    ai_input = image_bytes
-                    if priv_rec.status == "redacted" and priv_rec.redacted_key:
-                        redacted_candidate = os.path.join(
-                            cfg.gis_privacy_storage_dir,
-                            str(priv_rec.redacted_key).replace("\\", "/").lstrip("/"),
+                    for img_idx, (img_name, img_raw) in enumerate(uploaded_images):
+                        ai_input = img_raw
+                        img_loc = priv_rec.redacted_key or priv_rec.original_key
+                        if img_idx == 0 and priv_rec.status == "redacted" and priv_rec.redacted_key:
+                            redacted_candidate = os.path.join(
+                                cfg.gis_privacy_storage_dir,
+                                str(priv_rec.redacted_key).replace("\\", "/").lstrip("/"),
+                            )
+                            if os.path.isfile(redacted_candidate):
+                                with open(redacted_candidate, "rb") as afh:
+                                    ai_input = afh.read()
+                        ai_out = detect_road_damage(
+                            ai_input,
+                            model_path=cfg.ai_damage_model_path,
+                            enabled=cfg.ai_damage_enabled,
+                            conf_threshold=cfg.ai_damage_confidence_threshold,
+                            iou_threshold=cfg.ai_damage_iou_threshold,
+                            class_thresholds=getattr(cfg, "ai_damage_class_thresholds", None),
                         )
-                        if os.path.isfile(redacted_candidate):
-                            with open(redacted_candidate, "rb") as afh:
-                                ai_input = afh.read()
-                    ai_out = detect_road_damage(
-                        ai_input,
-                        model_path=cfg.ai_damage_model_path,
-                        enabled=cfg.ai_damage_enabled,
-                        conf_threshold=cfg.ai_damage_confidence_threshold,
-                        iou_threshold=cfg.ai_damage_iou_threshold,
-                    )
-                    ai_status = ai_out.status
-                    ai_backend = ai_out.backend
-                    ai_model_version = ai_out.model_version
-                    ai_inference_ms = round(float(ai_out.inference_ms), 2)
-                    if ai_out.status in {"completed", "no_damage_detected"}:
-                        report.processing_status = "ai_processed"
-                    for det in ai_out.detections:
-                        rec = AiDetectionResult(
-                            report_id=report.report_id,
-                            damage_type=det.damage_type[:64],
-                            severity=det.severity[:32],
-                            confidence=float(det.confidence),
-                            bounding_box=det.to_bbox_json(),
-                            model_version=ai_out.model_version[:32],
+                        if img_idx == 0 or ai_out.status == "completed":
+                            ai_status = ai_out.status
+                        if ai_out.backend:
+                            ai_backend = ai_out.backend
+                        if ai_out.model_version:
+                            ai_model_version = ai_out.model_version
+                        ai_inference_ms = round(ai_inference_ms + float(ai_out.inference_ms), 2)
+                        if ai_out.status in {"completed", "no_damage_detected"}:
+                            report.processing_status = "ai_processed"
+
+                        img_recs: List[AiDetectionResult] = []
+                        image_id = f"{report.report_id}:{img_idx + 1}"
+                        for det in ai_out.detections:
+                            rec = AiDetectionResult(
+                                report_id=report.report_id,
+                                attachment_id=image_id,
+                                image_location=img_loc or img_name,
+                                segment_id=report.segment_id,
+                                latitude=latitude,
+                                longitude=longitude,
+                                damage_type=det.damage_type[:64],
+                                class_id=int(det.class_id),
+                                severity=det.severity[:32],
+                                confidence=float(det.confidence),
+                                bounding_box=det.to_bbox_json(),
+                                area_percentage=round(float(det.area_percentage), 4),
+                                extent=det.extent[:16],
+                                severity_score=round(float(det.severity_score), 2),
+                                model_version=ai_out.model_version[:32],
+                            )
+                            session.add(rec)
+                            ai_records.append(rec)
+                            img_recs.append(rec)
+                        per_image_results.append(
+                            {
+                                "image_id": image_id,
+                                "filename": img_name,
+                                "ai_status": ai_out.status,
+                                "image_width": ai_out.image_width,
+                                "image_height": ai_out.image_height,
+                                "inference_ms": round(float(ai_out.inference_ms), 2),
+                                "detection_count": len(ai_out.detections),
+                                "detections": [det.to_dict() for det in ai_out.detections],
+                            }
                         )
-                        session.add(rec)
-                        ai_records.append(rec)
 
             if isinstance(detections_input, list):
                 for det in detections_input:
@@ -2159,6 +2214,8 @@ def create_citizen_report():
                 "ai_backend": ai_backend,
                 "ai_model_version": ai_model_version,
                 "ai_inference_ms": ai_inference_ms,
+                "image_count": len(uploaded_images),
+                "per_image_results": per_image_results,
                 "ai_detections": [_serialize_ai_detection(rec) for rec in ai_records],
             }
 
@@ -2167,32 +2224,51 @@ def create_citizen_report():
 
 @bp.post("/ai/detect-damage")
 def run_standalone_damage_detection():
-    """Authorized staff endpoint to run standalone YOLOv8 road damage detection on a road photo."""
+    """Authorized staff endpoint to run standalone YOLOv8n road damage detection on one or more road photos."""
     try:
         _require_staff_principal(("administration", "civil_engineer"))
     except AuthError as exc:
         return _err(exc.status, exc.code, exc.message)
 
     cfg = current_app.extensions["srams"]["config"]
-    file_obj = request.files.get("image")
-    if file_obj is None:
-        return _err(400, "IMAGE_REQUIRED", "Multipart image file field 'image' is required.")
-    image_bytes = file_obj.read()
-    if not image_bytes:
-        return _err(400, "EMPTY_IMAGE", "Uploaded image is empty.")
-    if len(image_bytes) > cfg.max_image_upload_bytes:
-        return _err(413, "IMAGE_TOO_LARGE", "Uploaded photograph exceeds maximum allowed size.")
-
-    ai_out = detect_road_damage(
-        image_bytes,
-        model_path=cfg.ai_damage_model_path,
-        enabled=cfg.ai_damage_enabled,
-        conf_threshold=cfg.ai_damage_confidence_threshold,
-        iou_threshold=cfg.ai_damage_iou_threshold,
+    file_objs = (
+        request.files.getlist("images")
+        or request.files.getlist("photographs")
+        or request.files.getlist("image")
     )
-    if ai_out.status == "invalid_image":
-        return _err(400, "INVALID_IMAGE", "Uploaded file is not a valid image.")
-    return _ok(ai_out.to_api_dict())
+    if not file_objs:
+        return _err(400, "IMAGE_REQUIRED", "Multipart image file field 'image' or 'images' is required.")
+
+    per_image: List[Dict[str, object]] = []
+    first_out = None
+    for idx, file_obj in enumerate(file_objs):
+        image_bytes = file_obj.read()
+        if not image_bytes:
+            return _err(400, "EMPTY_IMAGE", "Uploaded image is empty.")
+        if len(image_bytes) > cfg.max_image_upload_bytes:
+            return _err(413, "IMAGE_TOO_LARGE", "Uploaded photograph exceeds maximum allowed size.")
+
+        ai_out = detect_road_damage(
+            image_bytes,
+            model_path=cfg.ai_damage_model_path,
+            enabled=cfg.ai_damage_enabled,
+            conf_threshold=cfg.ai_damage_confidence_threshold,
+            iou_threshold=cfg.ai_damage_iou_threshold,
+            class_thresholds=getattr(cfg, "ai_damage_class_thresholds", None),
+        )
+        if ai_out.status == "invalid_image":
+            return _err(400, "INVALID_IMAGE", "Uploaded file is not a valid image.")
+        if first_out is None:
+            first_out = ai_out
+        item = ai_out.to_api_dict()
+        item["image_index"] = idx
+        item["filename"] = getattr(file_obj, "filename", None) or f"image_{idx + 1}.jpg"
+        per_image.append(item)
+
+    payload = first_out.to_api_dict() if first_out is not None else {}
+    payload["image_count"] = len(per_image)
+    payload["images"] = per_image
+    return _ok(payload)
 
 
 @bp.get("/reports/<report_id>")

@@ -1,0 +1,12 @@
+{
+  "model_name": "yolov8n_100e_800-3",
+  "source": "custom_trained_yolov8n",
+  "model_version": "yolov8n-srams-v1",
+  "imgsz": 800,
+  "names": {
+    "0": "pothole",
+    "1": "alligator_cracking",
+    "2": "lateral_cracking",
+    "3": "longitudinal_cracking"
+  }
+}

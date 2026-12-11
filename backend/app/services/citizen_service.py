@@ -26,6 +26,7 @@ from ..gis.assessment_service import (
     detect_duplicate_report,
     match_report_to_segment,
     process_image_privacy,
+    recalculate_segment_assessment,
 )
 from ..models import (
     COMPLAINT_STATUS_ASSIGNED,
@@ -316,18 +317,36 @@ class CitizenService:
                 .where(AiDetectionResult.report_id == report.report_id)
                 .order_by(AiDetectionResult.created_at.asc())
             ).scalars().all()
-            payload["ai_detections"] = [
-                {
-                    "detection_id": d.detection_id,
-                    "damage_type": d.damage_type,
-                    "severity": d.severity,
-                    "confidence": d.confidence,
-                    "model_version": d.model_version,
-                    "created_at": self._format_iso(d.created_at),
-                    "official_confirmation_required": True,
-                }
-                for d in ai_rows
-            ]
+            payload["ai_detections"] = []
+            for d in ai_rows:
+                bbox_parsed = None
+                if d.bounding_box:
+                    try:
+                        import json as _json
+                        bbox_parsed = _json.loads(d.bounding_box)
+                    except Exception:
+                        bbox_parsed = d.bounding_box
+                payload["ai_detections"].append(
+                    {
+                        "detection_id": d.detection_id,
+                        "attachment_id": getattr(d, "attachment_id", None),
+                        "image_location": getattr(d, "image_location", None),
+                        "segment_id": getattr(d, "segment_id", None),
+                        "latitude": getattr(d, "latitude", None),
+                        "longitude": getattr(d, "longitude", None),
+                        "class_id": getattr(d, "class_id", None),
+                        "damage_type": d.damage_type,
+                        "severity": d.severity,
+                        "severity_score": getattr(d, "severity_score", None),
+                        "extent": getattr(d, "extent", None),
+                        "area_percentage": getattr(d, "area_percentage", None),
+                        "confidence": d.confidence,
+                        "bounding_box": bbox_parsed,
+                        "model_version": d.model_version,
+                        "created_at": self._format_iso(d.created_at),
+                        "official_confirmation_required": True,
+                    }
+                )
         return payload
 
     def _add_notification(
@@ -483,6 +502,7 @@ class CitizenService:
                 session.add(report)
                 session.flush()
 
+                saved_attachments: List[Tuple[str, str, bytes]] = []
                 for raw_bytes, safe_name, mime_type, canonical_ext in parsed_files:
                     att_id = str(uuid.uuid4())
                     stored_name = f"{att_id}{canonical_ext}"
@@ -503,6 +523,7 @@ class CitizenService:
                             uploaded_at=now,
                         )
                     )
+                    saved_attachments.append((att_id, rel_path, raw_bytes))
 
                 if first_bytes is not None:
                     priv_rec = process_image_privacy(
@@ -516,34 +537,54 @@ class CitizenService:
                     report.privacy_status = priv_rec.status
 
                     if priv_rec.status != "failed":
-                        ai_out = detect_road_damage(
-                            first_bytes,
-                            model_path=self._ai_model_path,
-                            enabled=self._ai_enabled,
-                            conf_threshold=self._ai_confidence_threshold,
-                            iou_threshold=self._ai_iou_threshold,
-                        )
-                        detections_list = getattr(ai_out, "detections", None) or []
-                        ai_status = getattr(ai_out, "status", "unavailable")
-                        ai_version = str(getattr(ai_out, "model_version", "v1") or "v1")[:32]
-                        for det in detections_list:
-                            dmg = det.get("damage_type") if isinstance(det, dict) else getattr(det, "damage_type", "unknown")
-                            sev = det.get("severity") if isinstance(det, dict) else getattr(det, "severity", "moderate")
-                            conf = det.get("confidence") if isinstance(det, dict) else getattr(det, "confidence", 0.0)
-                            bbox = det.get("bounding_box") if isinstance(det, dict) else getattr(det, "bounding_box", None)
-                            session.add(
-                                AiDetectionResult(
-                                    report_id=report_id,
-                                    damage_type=str(dmg or "unknown")[:64],
-                                    severity=str(sev or "moderate")[:32],
-                                    confidence=float(conf or 0.0),
-                                    bounding_box=str(bbox or "") or None,
-                                    model_version=ai_version,
-                                )
+                        any_completed = False
+                        for att_id, rel_path, att_bytes in saved_attachments:
+                            ai_out = detect_road_damage(
+                                att_bytes,
+                                model_path=self._ai_model_path,
+                                enabled=self._ai_enabled,
+                                conf_threshold=self._ai_confidence_threshold,
+                                iou_threshold=self._ai_iou_threshold,
                             )
-                        report.processing_status = (
-                            "ai_processed" if ai_status == "completed" else "received"
-                        )
+                            detections_list = getattr(ai_out, "detections", None) or []
+                            ai_status = getattr(ai_out, "status", "unavailable")
+                            if ai_status in {"completed", "no_damage_detected"}:
+                                any_completed = True
+                            ai_version = str(getattr(ai_out, "model_version", "v1") or "v1")[:32]
+                            for det in detections_list:
+                                dmg = det.get("damage_type") if isinstance(det, dict) else getattr(det, "damage_type", "unknown")
+                                sev = det.get("severity") if isinstance(det, dict) else getattr(det, "severity", "Medium")
+                                conf = det.get("confidence") if isinstance(det, dict) else getattr(det, "confidence", 0.0)
+                                bbox_str = (
+                                    det.get("bounding_box")
+                                    if isinstance(det, dict)
+                                    else (det.to_bbox_json() if hasattr(det, "to_bbox_json") else getattr(det, "bounding_box", None))
+                                )
+                                session.add(
+                                    AiDetectionResult(
+                                        report_id=report_id,
+                                        attachment_id=att_id,
+                                        image_location=rel_path,
+                                        segment_id=matched_segment_id,
+                                        latitude=latitude,
+                                        longitude=longitude,
+                                        damage_type=str(dmg or "unknown")[:64],
+                                        class_id=det.get("class_id") if isinstance(det, dict) else getattr(det, "class_id", None),
+                                        severity=str(sev or "Medium")[:32],
+                                        confidence=float(conf or 0.0),
+                                        bounding_box=str(bbox_str or "") or None,
+                                        area_percentage=det.get("area_percentage") if isinstance(det, dict) else getattr(det, "area_percentage", None),
+                                        extent=det.get("extent") if isinstance(det, dict) else getattr(det, "extent", None),
+                                        severity_score=det.get("severity_score") if isinstance(det, dict) else getattr(det, "severity_score", None),
+                                        model_version=ai_version,
+                                    )
+                                )
+                        report.processing_status = "ai_processed" if any_completed else "received"
+
+                if matched_segment_id:
+                    seg_obj = session.get(RoadSegment, matched_segment_id)
+                    if seg_obj is not None:
+                        recalculate_segment_assessment(session, seg_obj)
 
                 session.add(
                     CitizenReportStatusHistory(

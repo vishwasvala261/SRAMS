@@ -290,9 +290,40 @@ export default function RoadInspectionPanel({
                     : 'Citizen Report / Unverified'}
                 </span>
                 {detail.rhi.priority_score != null && (
-                  <span>Priority Score: {detail.rhi.priority_score}/100</span>
+                  <span>Priority Score (RPS): {detail.rhi.priority_score}/100</span>
                 )}
               </div>
+              {detail.rhi.rps_breakdown && (
+                <div className="hit-meta" style={{ marginBottom: '0.35rem', flexWrap: 'wrap', gap: '0.45rem' }}>
+                  <span>
+                    RPS = 0.53E ({detail.rhi.rps_breakdown.engineer_score_e}) + 0.27M ({detail.rhi.rps_breakdown.model_severity_m}) + 0.20U ({detail.rhi.rps_breakdown.public_report_score_u})
+                  </span>
+                </div>
+              )}
+              {detail.rhi.ai_aggregation && detail.rhi.ai_aggregation.deduplicated_detection_count > 0 && (
+                <div className="gis-history-item" style={{ marginBottom: '0.45rem' }}>
+                  <div className="hit-top">
+                    <strong>Consolidated AI Road-Segment Assessment</strong>
+                    <span>Max Severity: {detail.rhi.ai_aggregation.max_severity_score}/100</span>
+                  </div>
+                  <div className="hit-meta" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
+                    <span>Avg (supp.): {detail.rhi.ai_aggregation.avg_severity_score}/100</span>
+                    <span>
+                      Severity Counts — High: {detail.rhi.ai_aggregation.severity_counts?.High || 0}, Medium:{' '}
+                      {detail.rhi.ai_aggregation.severity_counts?.Medium || 0}, Low:{' '}
+                      {detail.rhi.ai_aggregation.severity_counts?.Low || 0}
+                    </span>
+                    {detail.rhi.ai_aggregation.category_counts && (
+                      <span>
+                        Categories — Pothole: {detail.rhi.ai_aggregation.category_counts.pothole || 0}, Alligator:{' '}
+                        {detail.rhi.ai_aggregation.category_counts.alligator_cracking || 0}, Lateral:{' '}
+                        {detail.rhi.ai_aggregation.category_counts.lateral_cracking || 0}, Longitudinal:{' '}
+                        {detail.rhi.ai_aggregation.category_counts.longitudinal_cracking || 0}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
               {Array.isArray(detail.rhi.factors) && detail.rhi.factors.length > 0 && (
                 <ul className="gis-history-list">
                   {detail.rhi.factors.map((f) => (

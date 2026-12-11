@@ -55,8 +55,10 @@ export default function ReportHistoryPanel({ reports = [], getPreviewUrl = null 
                     className="gis-pill"
                     style={{ background: '#fff7ed', borderColor: '#fdba74', color: '#9a3412' }}
                   >
-                    AI ({det.model_version}): {String(det.damage_type || '').replace('_', ' ')}{' '}
-                    {Math.round(Number(det.confidence || 0) * 100)}% ({det.severity})
+                    AI ({det.model_version}): {String(det.damage_type || '').replace(/_/g, ' ')}{' '}
+                    {Math.round(Number(det.confidence || 0) * 100)}%
+                    {det.extent ? ` · ${det.extent}` : ''} ({det.severity}
+                    {det.severity_score != null ? ` ${Number(det.severity_score).toFixed(0)}` : ''})
                   </span>
                 ))}
               </div>

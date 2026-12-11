@@ -36,11 +36,11 @@ def _seed_pune(app, database, tmp_path):
 
 
 def test_normalize_damage_labels_and_letterbox():
-    assert normalize_damage_label("D40") == ("pothole", "pothole", "high")
-    assert normalize_damage_label("D00") == ("longitudinal_crack", "crack", "moderate")
-    assert normalize_damage_label("D10") == ("transverse_crack", "crack", "moderate")
-    assert normalize_damage_label("D20") == ("alligator_crack", "crack", "high")
-    assert normalize_damage_label("pothole") == ("pothole", "pothole", "high")
+    assert normalize_damage_label("D40") == ("pothole", "pothole", "High")
+    assert normalize_damage_label("D00") == ("longitudinal_crack", "crack", "Low")
+    assert normalize_damage_label("D10") == ("transverse_crack", "crack", "Medium")
+    assert normalize_damage_label("D20") == ("alligator_crack", "crack", "Medium")
+    assert normalize_damage_label("pothole") == ("pothole", "pothole", "High")
 
     img = np.zeros((480, 640, 3), dtype=np.uint8)
     blob, scale, pad_left, pad_top = letterbox_rgb(img, imgsz=640)
@@ -84,7 +84,9 @@ def test_decode_yolov8_output_maps_boxes_back_to_image_space():
     assert det.damage_type == "pothole"
     assert det.damage_category == "pothole"
     assert det.raw_label == "D40"
-    assert det.severity == "severe"
+    assert det.severity == "High"
+    assert det.extent == "Large"
+    assert det.severity_score == 91.0
     assert 0.88 <= det.confidence <= 0.90
     assert det.bbox_px == [240, 180, 400, 300]
 

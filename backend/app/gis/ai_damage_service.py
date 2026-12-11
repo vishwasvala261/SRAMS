@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .constants import AI_DAMAGE_MODEL_VERSION
+from .constants import AI_DAMAGE_MODEL_VERSION, DEFAULT_AI_CLASS_THRESHOLDS
 
 logger = logging.getLogger("srams.ai_damage")
 
@@ -35,21 +35,81 @@ DEFAULT_RDD2022_NAMES: Dict[int, str] = {
     3: "D40",
 }
 
+CUSTOM_YOLO_CLASS_NAMES: Dict[int, str] = {
+    0: "pothole",
+    1: "alligator_cracking",
+    2: "lateral_cracking",
+    3: "longitudinal_cracking",
+}
+
+# Heuristic severity prototype constants (NOT validated by road engineers).
+# Bounding-box area percentage is an image-relative proxy, not a physical
+# measurement of road damage.
+DAMAGE_RISK_SCORES: Dict[int, float] = {
+    0: 70.0,  # pothole
+    1: 65.0,  # alligator_cracking
+    2: 50.0,  # lateral_cracking
+    3: 45.0,  # longitudinal_cracking
+}
+
+# Class-specific 33rd and 67th percentile area(%) thresholds from training data.
+EXTENT_PERCENTILE_THRESHOLDS: Dict[int, Tuple[float, float]] = {
+    0: (0.1772, 0.6209),  # pothole
+    1: (0.8157, 2.4138),  # alligator_cracking
+    2: (0.2446, 0.8261),  # lateral_cracking
+    3: (0.5572, 1.7281),  # longitudinal_cracking
+}
+
+EXTENT_SCORES: Dict[str, float] = {
+    "Small": 10.0,
+    "Medium": 50.0,
+    "Large": 100.0,
+}
+
+# Experimental per-class confidence thresholds derived from exploratory test-set
+# curves; recalibrate using validation data before final performance reporting.
+DEFAULT_CLASS_CONFIDENCE_THRESHOLDS: Dict[int, float] = dict(DEFAULT_AI_CLASS_THRESHOLDS)
+
+_LABEL_TO_CLASS_ID: Dict[str, int] = {
+    "pothole": 0,
+    "potholes": 0,
+    "d40": 0,
+    "alligator_cracking": 1,
+    "alligator_crack": 1,
+    "alligator crack": 1,
+    "d20": 1,
+    "lateral_cracking": 2,
+    "lateral_crack": 2,
+    "transverse_cracking": 2,
+    "transverse_crack": 2,
+    "transverse crack": 2,
+    "d10": 2,
+    "longitudinal_cracking": 3,
+    "longitudinal_crack": 3,
+    "longitudinal crack": 3,
+    "d00": 3,
+}
+
 _LABEL_NORMALIZATION: Dict[str, Tuple[str, str, str]] = {
-    "d00": ("longitudinal_crack", "crack", "moderate"),
-    "longitudinal_crack": ("longitudinal_crack", "crack", "moderate"),
-    "longitudinal crack": ("longitudinal_crack", "crack", "moderate"),
-    "d10": ("transverse_crack", "crack", "moderate"),
-    "transverse_crack": ("transverse_crack", "crack", "moderate"),
-    "transverse crack": ("transverse_crack", "crack", "moderate"),
-    "d20": ("alligator_crack", "crack", "high"),
-    "alligator_crack": ("alligator_crack", "crack", "high"),
-    "alligator crack": ("alligator_crack", "crack", "high"),
-    "d40": ("pothole", "pothole", "high"),
-    "pothole": ("pothole", "pothole", "high"),
-    "potholes": ("pothole", "pothole", "high"),
-    "crack": ("surface_crack", "crack", "moderate"),
-    "surface_crack": ("surface_crack", "crack", "moderate"),
+    "pothole": ("pothole", "pothole", "High"),
+    "potholes": ("pothole", "pothole", "High"),
+    "d40": ("pothole", "pothole", "High"),
+    "alligator_cracking": ("alligator_cracking", "crack", "Medium"),
+    "alligator_crack": ("alligator_crack", "crack", "Medium"),
+    "alligator crack": ("alligator_crack", "crack", "Medium"),
+    "d20": ("alligator_crack", "crack", "Medium"),
+    "lateral_cracking": ("lateral_cracking", "crack", "Medium"),
+    "lateral_crack": ("lateral_cracking", "crack", "Medium"),
+    "transverse_cracking": ("lateral_cracking", "crack", "Medium"),
+    "transverse_crack": ("transverse_crack", "crack", "Medium"),
+    "transverse crack": ("transverse_crack", "crack", "Medium"),
+    "d10": ("transverse_crack", "crack", "Medium"),
+    "longitudinal_cracking": ("longitudinal_cracking", "crack", "Low"),
+    "longitudinal_crack": ("longitudinal_crack", "crack", "Low"),
+    "longitudinal crack": ("longitudinal_crack", "crack", "Low"),
+    "d00": ("longitudinal_crack", "crack", "Low"),
+    "crack": ("surface_crack", "crack", "Medium"),
+    "surface_crack": ("surface_crack", "crack", "Medium"),
 }
 
 _RUNTIME_LOCK = threading.Lock()
@@ -66,6 +126,10 @@ class AiDetectionBox:
     confidence: float
     bbox_norm: List[float]  # [x1, y1, x2, y2] normalized in [0, 1]
     bbox_px: List[int]      # [x1, y1, x2, y2] pixels
+    class_id: int = 0
+    area_percentage: float = 0.0
+    extent: str = "Small"
+    severity_score: float = 0.0
 
     def to_bbox_json(self) -> str:
         return json.dumps(
@@ -78,8 +142,12 @@ class AiDetectionBox:
                 "y1_px": self.bbox_px[1],
                 "x2_px": self.bbox_px[2],
                 "y2_px": self.bbox_px[3],
+                "class_id": int(self.class_id),
                 "raw_label": self.raw_label,
                 "damage_category": self.damage_category,
+                "area_percentage": round(float(self.area_percentage), 4),
+                "extent": self.extent,
+                "severity_score": round(float(self.severity_score), 2),
             }
         )
 
@@ -87,6 +155,8 @@ class AiDetectionBox:
         payload = asdict(self)
         payload["confidence"] = round(float(self.confidence), 4)
         payload["bbox_norm"] = [round(float(v), 4) for v in self.bbox_norm]
+        payload["area_percentage"] = round(float(self.area_percentage), 4)
+        payload["severity_score"] = round(float(self.severity_score), 2)
         return payload
 
 
@@ -116,17 +186,89 @@ class AiInferenceOutput:
 
 
 def normalize_damage_label(raw_label: str) -> Tuple[str, str, str]:
-    """Map model output label (e.g. RDD2022 `D40`, `pothole`, `D20`) to SRAMS `(damage_type, category, base_severity)`."""
+    """Map model output label (e.g. `pothole`, `alligator_cracking`, `D40`) to SRAMS `(damage_type, category, base_severity)`."""
     cleaned = re.sub(r"[^a-z0-9]+", "_", str(raw_label or "").strip().lower()).strip("_")
     if cleaned in _LABEL_NORMALIZATION:
         return _LABEL_NORMALIZATION[cleaned]
     if "pothole" in cleaned or cleaned == "d40":
-        return "pothole", "pothole", "high"
+        return "pothole", "pothole", "High"
     if "alligator" in cleaned or cleaned == "d20":
-        return "alligator_crack", "crack", "high"
-    if "crack" in cleaned or cleaned in {"d00", "d10"}:
-        return cleaned if "crack" in cleaned else "surface_crack", "crack", "moderate"
-    return (cleaned or "road_damage")[:64], "other", "moderate"
+        return "alligator_cracking", "crack", "Medium"
+    if "lateral" in cleaned or "transverse" in cleaned or cleaned == "d10":
+        return "lateral_cracking", "crack", "Medium"
+    if "longitudinal" in cleaned or cleaned == "d00":
+        return "longitudinal_cracking", "crack", "Low"
+    if "crack" in cleaned:
+        return cleaned, "crack", "Medium"
+    return (cleaned or "road_damage")[:64], "other", "Medium"
+
+
+def resolve_damage_class_id(raw_label: str, fallback_class_id: Optional[int] = None) -> int:
+    """Resolve canonical custom YOLOv8n class ID (0..3) from label or fallback ID."""
+    cleaned = re.sub(r"[^a-z0-9]+", "_", str(raw_label or "").strip().lower()).strip("_")
+    if cleaned in _LABEL_TO_CLASS_ID:
+        return _LABEL_TO_CLASS_ID[cleaned]
+    if fallback_class_id is not None and int(fallback_class_id) in DAMAGE_RISK_SCORES:
+        return int(fallback_class_id)
+    return 0
+
+
+def calculate_box_area_percentage(
+    box_width: float,
+    box_height: float,
+    image_width: int,
+    image_height: int,
+) -> float:
+    """
+    Calculate bounding-box area as a percentage of the original image.
+    Note: Bounding-box area is an image-relative proxy, not a physical
+    measurement of road damage.
+    """
+    img_area = float(max(1, int(image_width) * int(image_height)))
+    box_area = max(0.0, float(box_width)) * max(0.0, float(box_height))
+    return (box_area / img_area) * 100.0
+
+
+def classify_visual_extent(class_id: int, area_percentage: float) -> str:
+    """
+    Classify visual extent into Small / Medium / Large using class-specific
+    33rd and 67th percentile area(%) thresholds derived from the training dataset.
+    """
+    p33, p67 = EXTENT_PERCENTILE_THRESHOLDS.get(int(class_id), (0.25, 1.0))
+    if area_percentage < p33:
+        return "Small"
+    if area_percentage <= p67:
+        return "Medium"
+    return "Large"
+
+
+def compute_heuristic_severity(class_id: int, area_percentage: float) -> Tuple[str, float, str]:
+    """
+    Compute heuristic road-damage severity from class risk and visual extent.
+
+    Formula:
+        severity_score = 0.30 * damage_risk[class_id] + 0.70 * extent_scores[extent]
+        - Below 40: Low
+        - 40 to below 70: Medium
+        - 70 and above: High
+
+    IMPORTANT: This severity algorithm is a heuristic prototype and has not yet
+    been validated by road engineers. Bounding-box area is an image-relative
+    proxy, not a physical measurement of road damage.
+    """
+    cid = int(class_id) if int(class_id) in DAMAGE_RISK_SCORES else 0
+    extent = classify_visual_extent(cid, area_percentage)
+    risk = DAMAGE_RISK_SCORES[cid]
+    extent_score = EXTENT_SCORES[extent]
+    severity_score = round((0.30 * risk) + (0.70 * extent_score), 2)
+
+    if severity_score < 40.0:
+        category = "Low"
+    elif severity_score < 70.0:
+        category = "Medium"
+    else:
+        category = "High"
+    return extent, severity_score, category
 
 
 def estimate_damage_severity(
@@ -136,30 +278,17 @@ def estimate_damage_severity(
     base_severity: str,
     confidence: float,
     area_fraction: float,
+    class_id: Optional[int] = None,
 ) -> str:
-    """Estimate defect severity from class, confidence, and normalized frame coverage."""
-    if damage_category == "pothole" or damage_type == "pothole":
-        if area_fraction >= 0.08 or (confidence >= 0.85 and area_fraction >= 0.02):
-            return "severe"
-        if area_fraction >= 0.02 or confidence >= 0.55:
-            return "high"
-        return "moderate"
-
-    if damage_type == "alligator_crack":
-        if area_fraction >= 0.12 or (confidence >= 0.85 and area_fraction >= 0.04):
-            return "severe"
-        if area_fraction >= 0.035 or confidence >= 0.65:
-            return "high"
-        return "moderate"
-
-    if damage_category == "crack":
-        if area_fraction >= 0.08 or (confidence >= 0.82 and area_fraction >= 0.025):
-            return "high"
-        if confidence >= 0.40 or area_fraction >= 0.015:
-            return "moderate"
-        return "low"
-
-    return base_severity
+    """
+    Wrapper preserving legacy signature while delegating to the heuristic
+    severity prototype (`compute_heuristic_severity`). Does NOT use YOLO
+    confidence as severity.
+    """
+    cid = resolve_damage_class_id(damage_type, fallback_class_id=class_id)
+    area_pct = max(0.0, float(area_fraction)) * 100.0
+    _, _, category = compute_heuristic_severity(cid, area_pct)
+    return category
 
 
 def letterbox_rgb(
@@ -279,15 +408,10 @@ def decode_yolov8_output(
     for idx in flat_indices[:max_detections]:
         cls_id, conf, x1_i, y1_i, x2_i, y2_i = decoded_meta[idx]
         raw_label = str(class_names.get(cls_id, f"class_{cls_id}"))
-        damage_type, damage_category, base_sev = normalize_damage_label(raw_label)
-        area_frac = float((x2_i - x1_i) * (y2_i - y1_i)) / img_area
-        severity = estimate_damage_severity(
-            damage_type=damage_type,
-            damage_category=damage_category,
-            base_severity=base_sev,
-            confidence=conf,
-            area_fraction=area_frac,
-        )
+        damage_type, damage_category, _ = normalize_damage_label(raw_label)
+        canonical_cid = resolve_damage_class_id(raw_label, fallback_class_id=cls_id)
+        area_pct = calculate_box_area_percentage(x2_i - x1_i, y2_i - y1_i, orig_w, orig_h)
+        extent, severity_score, severity = compute_heuristic_severity(canonical_cid, area_pct)
         results.append(
             AiDetectionBox(
                 damage_type=damage_type,
@@ -302,6 +426,10 @@ def decode_yolov8_output(
                     y2_i / float(orig_h),
                 ],
                 bbox_px=[x1_i, y1_i, x2_i, y2_i],
+                class_id=canonical_cid,
+                area_percentage=area_pct,
+                extent=extent,
+                severity_score=severity_score,
             )
         )
 
@@ -312,8 +440,8 @@ def decode_yolov8_output(
 def _load_model_metadata(model_path: str) -> Tuple[int, Dict[int, str], str]:
     stem, _ = os.path.splitext(model_path)
     meta_path = f"{stem}.meta.json"
-    imgsz = 640
-    names = dict(DEFAULT_RDD2022_NAMES)
+    imgsz = 800 if os.path.basename(model_path).lower().startswith("best.") else 640
+    names = dict(CUSTOM_YOLO_CLASS_NAMES if imgsz == 800 else DEFAULT_RDD2022_NAMES)
     model_version = AI_DAMAGE_MODEL_VERSION
     if os.path.isfile(meta_path):
         try:
@@ -332,7 +460,7 @@ def _load_model_metadata(model_path: str) -> Tuple[int, Dict[int, str], str]:
 
 def resolve_ai_model_path(configured_path: Optional[str]) -> Optional[str]:
     """
-    Resolve an existing `.onnx` (preferred) or `.pt` weight file path if present.
+    Resolve an existing `.pt` or `.onnx` weight file path if present.
     When an explicit non-empty `configured_path` is provided, look only for that path
     (or its sibling `.pt`/`.onnx` format) so missing test paths fail cleanly rather than
     silently resolving unrelated default weights.
@@ -345,12 +473,14 @@ def resolve_ai_model_path(configured_path: Optional[str]) -> Optional[str]:
         if ext.lower() == ".onnx":
             candidates.append(f"{stem}.pt")
         elif ext.lower() == ".pt":
-            candidates.insert(0, f"{stem}.onnx")
+            candidates.append(f"{stem}.onnx")
     else:
         backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         default_dir = os.path.join(backend_dir, "ai_models")
         candidates.extend(
             [
+                os.path.join(default_dir, "best.pt"),
+                os.path.join(default_dir, "best.onnx"),
                 os.path.join(default_dir, "rdd2022_yolov8s.onnx"),
                 os.path.join(default_dir, "rdd2022_yolov8s.pt"),
             ]
@@ -447,12 +577,18 @@ def detect_road_damage(
     *,
     model_path: Optional[str] = None,
     enabled: bool = True,
-    conf_threshold: float = 0.25,
+    conf_threshold: float = 0.20,
     iou_threshold: float = 0.45,
+    class_thresholds: Optional[Dict[int, float]] = None,
 ) -> AiInferenceOutput:
     """
-    Run YOLOv8 road damage detection on uploaded image bytes.
-    Fail-safe: returns `status="unavailable"` or `"failed"` rather than crashing uploads.
+    Run YOLOv8n road damage detection on uploaded image bytes.
+
+    Uses two-stage confidence filtering when per-class thresholds are configured:
+    Ultralytics / ONNX decoding runs at a lower global threshold, followed by
+    per-class filtering against `class_thresholds` (defaulting to the experimental
+    thresholds derived from exploratory test-set curves).
+    Fail-safe: returns `status="unavailable"` or `"invalid_image"` rather than crashing uploads.
     """
     if not enabled:
         return AiInferenceOutput(
@@ -516,10 +652,20 @@ def detect_road_damage(
         names: Dict[int, str] = runtime["names"]
         model_version = str(runtime["model_version"])
 
+        effective_class_thresholds = (
+            {int(k): float(v) for k, v in class_thresholds.items()}
+            if class_thresholds is not None
+            else dict(DEFAULT_CLASS_CONFIDENCE_THRESHOLDS)
+        )
+        global_conf = min(
+            [float(conf_threshold)]
+            + [float(v) for v in effective_class_thresholds.values()]
+        )
+
         if backend == "ultralytics":
             preds = runtime["model"].predict(
                 source=rgb_img,
-                conf=float(conf_threshold),
+                conf=float(global_conf),
                 iou=float(iou_threshold),
                 imgsz=imgsz,
                 verbose=False,
@@ -530,23 +676,22 @@ def detect_road_damage(
                 xyxy_list = boxes_obj.xyxy.cpu().numpy()
                 confs = boxes_obj.conf.cpu().numpy()
                 cls_ids = boxes_obj.cls.cpu().numpy()
-                img_area = float(max(1, orig_w * orig_h))
                 for xyxy, conf, cls_id in zip(xyxy_list, confs, cls_ids):
+                    raw_cid = int(cls_id)
+                    raw_label = str(names.get(raw_cid, f"class_{raw_cid}"))
+                    canonical_cid = resolve_damage_class_id(raw_label, fallback_class_id=raw_cid)
+                    min_cls_conf = effective_class_thresholds.get(canonical_cid, float(conf_threshold))
+                    if float(conf) < float(min_cls_conf):
+                        continue
+
                     x1_i, y1_i, x2_i, y2_i = [int(round(v)) for v in xyxy]
                     x1_i = max(0, min(orig_w - 1, x1_i))
                     y1_i = max(0, min(orig_h - 1, y1_i))
                     x2_i = max(x1_i + 1, min(orig_w, x2_i))
                     y2_i = max(y1_i + 1, min(orig_h, y2_i))
-                    raw_label = str(names.get(int(cls_id), f"class_{int(cls_id)}"))
-                    dtype, dcat, base_sev = normalize_damage_label(raw_label)
-                    area_frac = float((x2_i - x1_i) * (y2_i - y1_i)) / img_area
-                    sev = estimate_damage_severity(
-                        damage_type=dtype,
-                        damage_category=dcat,
-                        base_severity=base_sev,
-                        confidence=float(conf),
-                        area_fraction=area_frac,
-                    )
+                    dtype, dcat, _ = normalize_damage_label(raw_label)
+                    area_pct = calculate_box_area_percentage(x2_i - x1_i, y2_i - y1_i, orig_w, orig_h)
+                    extent, severity_score, sev = compute_heuristic_severity(canonical_cid, area_pct)
                     detections.append(
                         AiDetectionBox(
                             damage_type=dtype,
@@ -561,6 +706,10 @@ def detect_road_damage(
                                 y2_i / float(orig_h),
                             ],
                             bbox_px=[x1_i, y1_i, x2_i, y2_i],
+                            class_id=canonical_cid,
+                            area_percentage=area_pct,
+                            extent=extent,
+                            severity_score=severity_score,
                         )
                     )
                 detections.sort(key=lambda item: item.confidence, reverse=True)
@@ -573,7 +722,7 @@ def detect_road_damage(
                 runtime["net"].setInput(blob)
                 raw_out = runtime["net"].forward()
 
-            detections = decode_yolov8_output(
+            raw_detections = decode_yolov8_output(
                 raw_out,
                 orig_w=orig_w,
                 orig_h=orig_h,
@@ -581,9 +730,14 @@ def detect_road_damage(
                 pad_left=pad_left,
                 pad_top=pad_top,
                 class_names=names,
-                conf_threshold=float(conf_threshold),
+                conf_threshold=float(global_conf),
                 iou_threshold=float(iou_threshold),
             )
+            detections = [
+                d
+                for d in raw_detections
+                if float(d.confidence) >= float(effective_class_thresholds.get(d.class_id, conf_threshold))
+            ]
 
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         return AiInferenceOutput(
@@ -608,3 +762,29 @@ def detect_road_damage(
             detections=[],
             error_reason=f"inference_error:{type(exc).__name__}",
         )
+
+
+def detect_road_damage_batch(
+    images: Sequence[Optional[bytes]],
+    *,
+    model_path: Optional[str] = None,
+    enabled: bool = True,
+    conf_threshold: float = 0.20,
+    iou_threshold: float = 0.45,
+    class_thresholds: Optional[Dict[int, float]] = None,
+) -> List[AiInferenceOutput]:
+    """
+    Run independent YOLOv8n inference on each uploaded photograph in `images`.
+    The underlying model runtime is cached in-process and reused across all frames.
+    """
+    return [
+        detect_road_damage(
+            img_bytes,
+            model_path=model_path,
+            enabled=enabled,
+            conf_threshold=conf_threshold,
+            iou_threshold=iou_threshold,
+            class_thresholds=class_thresholds,
+        )
+        for img_bytes in images
+    ]

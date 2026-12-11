@@ -556,6 +556,8 @@ class AiDetectionResult(Base):
     __tablename__ = "ai_detection_results"
     __table_args__ = (
         Index("ix_ai_detection_results_report", "report_id"),
+        Index("ix_ai_detection_results_attachment", "attachment_id"),
+        Index("ix_ai_detection_results_segment", "segment_id"),
         _mysql_table_opts(large_table=False),
     )
 
@@ -563,10 +565,19 @@ class AiDetectionResult(Base):
     report_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("citizen_reports.report_id"), nullable=False
     )
+    attachment_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    image_location: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    segment_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    latitude: Mapped[Optional[float]] = mapped_column(Float(precision=53), nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Float(precision=53), nullable=True)
     damage_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    class_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     severity: Mapped[str] = mapped_column(String(32), nullable=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     bounding_box: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    area_percentage: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    extent: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    severity_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     model_version: Mapped[str] = mapped_column(String(32), nullable=False, default="v1")
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utc_now, server_default=func.now()
