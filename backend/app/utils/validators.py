@@ -535,17 +535,22 @@ def validate_assignment_payload(
     clean.update(_validate_inspection_location(payload, errors))
 
     manual_pin = str(clean.get("location_match_status") or "").lower() == "unmatched"
+    has_segment_match = bool(clean.get("road_segment_id"))
+    if is_admin and is_create and (manual_pin or str(clean.get("location_source") or "").lower() == "manual_pin"):
+        errors["location_match_status"] = (
+            "Unmatched manual pins are not allowed. Select a point near an active SRAMS road segment."
+        )
     if is_create or "road_id" in payload:
         road_id = normalize_road_id(payload.get("road_id"))
         if manual_pin:
             if road_id:
                 errors["road_id"] = "An unmatched manual pin cannot include a road ID."
             road_id = None
-        elif not road_id:
+        elif not road_id and not has_segment_match:
             errors["road_id"] = "Road ID is required."
-        elif len(road_id) > 64 or not _ROAD_ID_PATTERN.match(road_id):
+        elif road_id and (len(road_id) > 64 or not _ROAD_ID_PATTERN.match(road_id)):
             errors["road_id"] = "Enter a valid alphanumeric Road ID."
-        clean["road_id"] = road_id
+        clean["road_id"] = road_id or None
         clean["normalized_road_id"] = normalized_road_key(road_id) if road_id else None
 
     if is_create or "road_name" in payload:

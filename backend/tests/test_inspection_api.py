@@ -21,7 +21,8 @@ from pathlib import Path
 from PIL import Image
 from sqlalchemy import select
 
-from app.models import Inspection, InspectionIdCounter
+from app.models import Department, Inspection, InspectionIdCounter
+from app.models.gis import AdminRegion, RoadCorridor, RoadSegment
 from .conftest import make_payload
 
 
@@ -589,3 +590,83 @@ def test_cross_engineer_and_admin_department_isolation_plus_sequence_numbering(a
             select(Inspection).where(Inspection.department_id == env["dept_a"])
         ).scalars().all()
         assert len(insp_rows) == 2
+
+
+def test_draft_with_road_segment_id_verifies_department_and_uploads_photo(app, database):
+    env = _setup_two_engineers(app)
+    client, _engineer_id, csrf = env["eng_a1"]
+
+    with database.session() as session, session.begin():
+        dept = session.execute(
+            select(Department).where(Department.department_id == env["dept_a"])
+        ).scalar_one()
+        region_id = "region-insp-seg-test"
+        corridor_id = "COR-INSP-SEG-1"
+        segment_id = "seg-insp-test-1"
+        session.add(
+            AdminRegion(
+                region_id=region_id,
+                name="Test City Municipal Corporation",
+                name_key="testcity",
+                region_type="municipality",
+                lgd_code=dept.governing_body_id,
+                geometry="POLYGON ((73.80 18.40, 73.90 18.40, 73.90 18.60, 73.80 18.60, 73.80 18.40))",
+                min_lon=73.80,
+                min_lat=18.40,
+                max_lon=73.90,
+                max_lat=18.60,
+                verification_status="verified",
+                activation_status="active",
+            )
+        )
+        session.add(
+            RoadCorridor(
+                road_id=corridor_id,
+                region_id=region_id,
+                municipality_region_id=region_id,
+                road_name="MG Road",
+            )
+        )
+        session.add(
+            RoadSegment(
+                segment_id=segment_id,
+                segment_key="seg-insp-test-1-key",
+                osm_way_ids="1001",
+                primary_osm_way_id=1001,
+                highway="primary",
+                road_id=corridor_id,
+                road_name="MG Road",
+                municipality_region_id=region_id,
+                geometry="LINESTRING (73.84 18.52, 73.86 18.52)",
+                min_lon=73.84,
+                min_lat=18.52,
+                max_lon=73.86,
+                max_lat=18.52,
+                segment_length_m=200.0,
+                active=True,
+                network_layer="motorable",
+            )
+        )
+
+    draft_response = client.post(
+        "/api/engineer/inspections/draft",
+        json={
+            "road_segment_id": segment_id,
+            "road_id": corridor_id,
+            "road_name": "MG Road",
+            "road_location": "MG Road · 18.520000, 73.850000",
+            "latitude": 18.52,
+            "longitude": 73.85,
+            "location_match_status": "matched",
+            "location_source": "map_pin",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert draft_response.status_code == 200, draft_response.get_json()
+    inspection = draft_response.get_json()["inspection"]
+    assert inspection["road_segment_id"] == segment_id
+    inspection_id = inspection["inspection_id"]
+
+    upload_res = _upload_sample_photos(client, csrf, inspection_id, count=1, fmt="PNG")
+    assert upload_res.status_code == 200, upload_res.get_json()
+    assert upload_res.get_json()["inspection"]["photo_count"] == 1

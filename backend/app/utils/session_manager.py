@@ -14,6 +14,7 @@ from flask import current_app, g, jsonify, request, session
 
 SESSION_COOKIE_KEY = "sid"
 ENGINEER_SESSION_COOKIE_KEY = "esid"
+CITIZEN_SESSION_COOKIE_KEY = "csid"
 CSRF_HEADER_NAME = "X-CSRF-Token"
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -158,6 +159,64 @@ def require_engineer_auth(view_func):
                 )
 
         g.engineer_auth = auth_ctx
+        return view_func(*args, **kwargs)
+
+    return wrapped
+
+
+def read_citizen_session_token() -> Optional[str]:
+    token = session.get(CITIZEN_SESSION_COOKIE_KEY)
+    return token if isinstance(token, str) and token else None
+
+
+def establish_citizen_session(raw_token: str) -> None:
+    """Store citizen session token in its dedicated key without disturbing staff sessions."""
+    session[CITIZEN_SESSION_COOKIE_KEY] = raw_token
+    session.permanent = True
+    session.modified = True
+
+
+def clear_citizen_session() -> None:
+    """Remove only the citizen session key so concurrent staff sessions remain intact."""
+    if CITIZEN_SESSION_COOKIE_KEY in session:
+        session.pop(CITIZEN_SESSION_COOKIE_KEY, None)
+        session.modified = True
+
+
+def require_citizen_auth(view_func):
+    """
+    Decorator protecting backend Citizen endpoints.
+    Verifies the active server-side citizen session against MySQL and enforces CSRF on writes.
+    """
+
+    @functools.wraps(view_func)
+    def wrapped(*args, **kwargs):
+        from ..services.citizen_auth_service import CitizenAuthError
+
+        raw_token = read_citizen_session_token()
+        if not raw_token:
+            clear_citizen_session()
+            return _unauthorized_json()
+
+        srams_ext = current_app.extensions["srams"]
+        citizen_auth_service = srams_ext["citizen_auth"]
+        config = srams_ext["config"]
+
+        try:
+            auth_ctx = citizen_auth_service.verify_session(raw_token)
+        except CitizenAuthError as exc:
+            clear_citizen_session()
+            return _unauthorized_json(exc.message, exc.code, exc.status)
+
+        if request.method in MUTATING_METHODS:
+            if not is_valid_csrf_request(auth_ctx["csrf_token"], config.allowed_origins):
+                return _unauthorized_json(
+                    "Invalid or missing security token. Please refresh and try again.",
+                    code="CSRF_INVALID",
+                    status=403,
+                )
+
+        g.citizen_auth = auth_ctx
         return view_func(*args, **kwargs)
 
     return wrapped

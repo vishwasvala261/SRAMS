@@ -7,7 +7,15 @@ from sqlalchemy import inspect as sa_inspect, select
 from shapely import wkt
 from shapely.geometry import Point
 
-from ..models.gis import AdminRegion, RoadSegment, road_segment_load_options, safe_segment_road_id
+from ..models.gis import (
+    AdminRegion,
+    RoadCorridor,
+    RoadSegment,
+    RoadWayMetadata,
+    has_road_corridor_schema,
+    road_segment_load_options,
+    safe_segment_road_id,
+)
 from ..services.auth_service import resolve_department_gis_scope
 from .geometry_utils import point_to_line_distance_m
 
@@ -78,20 +86,48 @@ def validate_inspection_location(session, department, payload: dict, *, max_dist
     seg = session.execute(
         select(RoadSegment)
         .options(*road_segment_load_options(session))
-        .where(RoadSegment.segment_id == segment_id, RoadSegment.active.is_(True))
+        .where(
+            RoadSegment.segment_id == segment_id,
+            RoadSegment.active.is_(True),
+            RoadSegment.network_layer == "motorable",
+        )
     ).scalar_one_or_none()
     if seg is None:
         raise ValueError("Selected road segment is not an active SRAMS road.")
-    if not any(value in allowed for value in (
-        seg.country_region_id, seg.state_region_id, seg.district_region_id,
-        seg.subdistrict_region_id, seg.municipality_region_id,
-    )):
+    seg_regions = (
+        seg.country_region_id,
+        seg.state_region_id,
+        seg.district_region_id,
+        seg.subdistrict_region_id,
+        seg.municipality_region_id,
+    )
+    in_scope = any(value in allowed for value in seg_regions)
+    canonical_road_id = safe_segment_road_id(seg)
+    if not in_scope and not any(seg_regions) and canonical_road_id and has_road_corridor_schema(session):
+        corridor = session.get(RoadCorridor, canonical_road_id)
+        if corridor is not None:
+            in_scope = any(
+                value in allowed
+                for value in (
+                    corridor.region_id,
+                    corridor.country_region_id,
+                    corridor.state_region_id,
+                    corridor.district_region_id,
+                    corridor.subdistrict_region_id,
+                    corridor.municipality_region_id,
+                )
+            )
+    if not in_scope:
         raise ValueError("Selected road segment is outside the department's authorized GIS jurisdiction.")
-    canonical_road_ids = {
-        str(value) for value in (safe_segment_road_id(seg), seg.road_ref) if value
-    }
+
+    if has_road_corridor_schema(session):
+        if not canonical_road_id:
+            raise ValueError("Selected road segment is missing its parent Road ID.")
+        if session.get(RoadCorridor, canonical_road_id) is None:
+            raise ValueError("Parent road corridor record was not found.")
+
     requested_road_id = str(payload.get("road_id") or "").strip()
-    if not canonical_road_ids or not requested_road_id or requested_road_id not in canonical_road_ids:
+    if requested_road_id and requested_road_id != (canonical_road_id or ""):
         raise ValueError("Road ID does not match the selected SRAMS road segment.")
 
     try:
@@ -103,11 +139,18 @@ def validate_inspection_location(session, department, payload: dict, *, max_dist
 
     region_id = seg.municipality_region_id or seg.subdistrict_region_id or seg.district_region_id or seg.state_region_id
     region = session.get(AdminRegion, region_id) if region_id else None
+    meta = session.get(RoadWayMetadata, int(seg.primary_osm_way_id)) if seg.primary_osm_way_id else None
+    verified_road_name = (meta.name if meta and meta.name else None) or seg.road_name or seg.road_ref or "Unnamed verified road"
+    requested_source = str(payload.get("location_source") or "").strip().lower()
+    verified_source = "map_pin" if requested_source == "map_pin" else "road_segment"
     return {
         "road_segment_id": seg.segment_id,
+        "road_id": canonical_road_id,
+        "road_name": verified_road_name,
         "latitude": lat,
         "longitude": lon,
         "location_match_status": "matched",
+        "location_source": verified_source,
         "admin_region_id": region_id,
         "admin_region_name": region.name if region else None,
         "match_distance_m": round(float(distance), 2),

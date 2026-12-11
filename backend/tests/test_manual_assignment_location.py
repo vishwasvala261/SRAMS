@@ -4,17 +4,16 @@ from app.services.id_generation_service import IST
 from app.utils.validators import validate_assignment_payload, validate_inspection_payload
 
 
-def _payload(**overrides):
+def _matched_payload(**overrides):
     values = {
         "road_id": None,
-        "road_name": "Unmatched manual pin",
-        "location": "Manual pin selected on map",
+        "road_name": "Authorized Road",
+        "location": "Test City · 18.520000, 73.850000",
         "latitude": 18.52,
         "longitude": 73.85,
-        "location_match_status": "unmatched",
-        "location_source": "manual_pin",
-        "road_segment_id": None,
-        "manual_pin_confirmed": True,
+        "location_match_status": "matched",
+        "location_source": "map_pin",
+        "road_segment_id": "seg-in-scope-1",
         "assigned_engineer_id": "ENG-1",
         "deadline": (datetime.now(IST) + timedelta(days=1)).isoformat(),
     }
@@ -22,39 +21,36 @@ def _payload(**overrides):
     return values
 
 
-def test_manual_pin_validates_without_road_or_segment_identity():
-    clean, errors = validate_assignment_payload(_payload(), datetime.now(IST), IST)
+def test_matched_segment_validates_without_parent_road_id():
+    clean, errors = validate_assignment_payload(_matched_payload(), datetime.now(IST), IST)
     assert errors == {}
     assert clean["road_id"] is None
     assert clean["normalized_road_id"] is None
-    assert clean["road_segment_id"] is None
-    assert clean["location_match_status"] == "unmatched"
-    assert clean["location_source"] == "manual_pin"
-    assert clean["manual_pin_confirmed"] is True
+    assert clean["road_segment_id"] == "seg-in-scope-1"
+    assert clean["location_match_status"] == "matched"
+    assert clean["location_source"] == "map_pin"
 
 
-def test_manual_pin_requires_explicit_confirmation():
+def test_admin_assignment_rejects_unmatched_manual_pin():
     _, errors = validate_assignment_payload(
-        _payload(manual_pin_confirmed=False), datetime.now(IST), IST
+        _matched_payload(
+            road_segment_id=None,
+            location_match_status="unmatched",
+            location_source="manual_pin",
+            manual_pin_confirmed=True,
+        ),
+        datetime.now(IST),
+        IST,
+        is_create=True,
+        is_admin=True,
     )
-    assert "manual_pin_confirmed" in errors
+    assert "location_match_status" in errors
 
 
-def test_manual_pin_rejects_road_or_segment_identity():
-    _, road_errors = validate_assignment_payload(
-        _payload(road_id="made-up-road"), datetime.now(IST), IST
-    )
-    _, segment_errors = validate_assignment_payload(
-        _payload(road_segment_id="made-up-segment"), datetime.now(IST), IST
-    )
-    assert "road_id" in road_errors
-    assert "road_segment_id" in segment_errors
-
-
-def test_manual_pin_rejects_non_finite_or_out_of_range_coordinates():
+def test_matched_location_rejects_non_finite_or_out_of_range_coordinates():
     for lat, lon in ((float("nan"), 73.85), (91, 73.85), (18.52, 181)):
         _, errors = validate_assignment_payload(
-            _payload(latitude=lat, longitude=lon), datetime.now(IST), IST
+            _matched_payload(latitude=lat, longitude=lon), datetime.now(IST), IST
         )
         assert "latitude" in errors or "longitude" in errors
 

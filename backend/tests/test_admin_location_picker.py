@@ -86,7 +86,15 @@ def test_dynamic_place_search_is_scoped_and_returns_only_verified_db_geometry(
     client, database, monkeypatch
 ):
     _seed_department_scope(database)
-    monkeypatch.setattr(gis_routes, "_resolve_staff_principal_from_request", _staff_principal)
+    monkeypatch.setattr(
+        gis_routes,
+        "_resolve_staff_principal_from_request",
+        lambda **_kwargs: {
+            "role_type": "administration",
+            "department_id": DEPARTMENT_ID,
+            "gis_scope": {"authorized_region_ids": [AUTH_REGION_ID]},
+        },
+    )
 
     response = client.get("/api/v1/inspection-locations/search?q=Example")
 
@@ -100,7 +108,15 @@ def test_dynamic_place_search_is_scoped_and_returns_only_verified_db_geometry(
 
 def test_exact_pin_validation_uses_scope_and_rejects_forged_region(client, database, monkeypatch):
     _seed_department_scope(database)
-    monkeypatch.setattr(gis_routes, "_resolve_staff_principal_from_request", _staff_principal)
+    monkeypatch.setattr(
+        gis_routes,
+        "_resolve_staff_principal_from_request",
+        lambda **_kwargs: {
+            "role_type": "administration",
+            "department_id": DEPARTMENT_ID,
+            "gis_scope": {"authorized_region_ids": [AUTH_REGION_ID]},
+        },
+    )
 
     valid = client.post("/api/v1/inspection-locations/validate", json={
         "latitude": 18.51,
@@ -146,3 +162,175 @@ def test_external_place_results_are_filtered_by_exact_authorized_geometry(
     assert [item["name"] for item in result["items"]] == ["Inside result"]
     assert result["items"][0]["region_id"] is None
     assert result["items"][0]["boundary_status"] == "provider_unverified"
+
+
+def test_nearest_road_segment_prefers_in_scope_over_closer_out_of_scope_and_enforces_35m_and_ambiguity(
+    client, database, monkeypatch
+):
+    from app.models.gis import RoadCorridor, RoadSegment
+
+    _seed_department_scope(database)
+    monkeypatch.setattr(
+        gis_routes,
+        "_resolve_staff_principal_from_request",
+        lambda **_kwargs: {
+            "role_type": "administration",
+            "department_id": DEPARTMENT_ID,
+            "gis_scope": {"authorized_region_ids": [AUTH_REGION_ID]},
+        },
+    )
+
+    # Pin at (18.5000, 73.8500):
+    # - Out-of-scope segment is 5m north (~18.500045)
+    # - Valid in-scope segment is 15m south (~18.499865) linked to parent RoadCorridor
+    with database.session() as session, session.begin():
+        session.add_all([
+            RoadCorridor(
+                road_id="road-corridor-outside",
+                road_code="SRAMS-OSM-9001",
+                road_name="Outside Closer Road",
+                region_id="region-outside-test",
+                municipality_region_id="region-outside-test",
+                source_system="osm",
+                external_road_id="9001",
+                road_type="primary",
+                active=True,
+            ),
+            RoadCorridor(
+                road_id="road-corridor-valid",
+                road_code="SRAMS-OSM-9002",
+                road_name="Authorized Road",
+                region_id=AUTH_REGION_ID,
+                municipality_region_id=AUTH_REGION_ID,
+                source_system="osm",
+                external_road_id="9002",
+                road_type="primary",
+                active=True,
+            ),
+            RoadSegment(
+                segment_id="seg-out-of-scope-closer",
+                road_id="road-corridor-outside",
+                segment_key="seg-out-of-scope-closer",
+                osm_way_ids="[]",
+                primary_osm_way_id=1001,
+                road_name="Outside Closer Road",
+                highway="primary",
+                network_layer="motorable",
+                geometry="LINESTRING(73.8495 18.500045, 73.8505 18.500045)",
+                min_lon=73.8495,
+                min_lat=18.500045,
+                max_lon=73.8505,
+                max_lat=18.500045,
+                segment_length_m=100.0,
+                municipality_region_id="region-outside-test",
+                active=True,
+            ),
+            RoadSegment(
+                segment_id="seg-in-scope-valid",
+                road_id="road-corridor-valid",
+                segment_key="seg-in-scope-valid",
+                osm_way_ids="[]",
+                primary_osm_way_id=1001,
+                road_name="Authorized Road",
+                highway="primary",
+                network_layer="motorable",
+                geometry="LINESTRING(73.8495 18.499865, 73.8505 18.499865)",
+                min_lon=73.8495,
+                min_lat=18.499865,
+                max_lon=73.8505,
+                max_lat=18.499865,
+                segment_length_m=100.0,
+                municipality_region_id=AUTH_REGION_ID,
+                active=True,
+            ),
+            RoadSegment(
+                segment_id="seg-missing-parent-road",
+                road_id=None,
+                segment_key="seg-missing-parent-road",
+                osm_way_ids="[]",
+                primary_osm_way_id=1005,
+                road_name="Orphan Segment",
+                highway="residential",
+                network_layer="motorable",
+                geometry="LINESTRING(73.8695 18.5200, 73.8705 18.5200)",
+                min_lon=73.8695,
+                min_lat=18.5200,
+                max_lon=73.8705,
+                max_lat=18.5200,
+                segment_length_m=100.0,
+                municipality_region_id=AUTH_REGION_ID,
+                active=True,
+            ),
+        ])
+
+    resp = client.get("/api/v1/road-segments/nearest?lat=18.5000&lon=73.8500")
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["matched"] is True
+    assert data["segment_id"] == "seg-in-scope-valid"
+    assert data["segment"]["properties"]["segment_id"] == "seg-in-scope-valid"
+    assert data["road_id"] == "road-corridor-valid"
+    assert data["road_type"] == "primary"
+    assert data["distance_m"] <= 35.0
+
+    # Segment with NULL parent road_id reports integrity issue rather than faking a parent ID
+    orphan_resp = client.get("/api/v1/road-segments/nearest?lat=18.5200&lon=73.8700")
+    assert orphan_resp.status_code == 200
+    orphan_data = orphan_resp.get_json()["data"]
+    assert orphan_data["matched"] is False
+    assert orphan_data["status"] == "unmatched_missing_parent_road"
+    assert orphan_data["road_id"] is None
+    assert orphan_data["segment"] is None
+
+    # Farther than 35m -> no match
+    far_resp = client.get("/api/v1/road-segments/nearest?lat=18.5010&lon=73.8500")
+    assert far_resp.status_code == 200
+    far_data = far_resp.get_json()["data"]
+    assert far_data["matched"] is False
+    assert far_data["segment"] is None
+
+    # Ambiguous equidistant in-scope segments (>5m away, <1.5m diff)
+    with database.session() as session, session.begin():
+        session.add_all([
+            RoadSegment(
+                segment_id="seg-ambig-a",
+                segment_key="seg-ambig-a",
+                osm_way_ids="[]",
+                primary_osm_way_id=1001,
+                road_name="Ambiguous Road A",
+                highway="primary",
+                network_layer="motorable",
+                geometry="LINESTRING(73.8595 18.5101, 73.8605 18.5101)",
+                min_lon=73.8595,
+                min_lat=18.5101,
+                max_lon=73.8605,
+                max_lat=18.5101,
+                segment_length_m=100.0,
+                municipality_region_id=AUTH_REGION_ID,
+                active=True,
+            ),
+            RoadSegment(
+                segment_id="seg-ambig-b",
+                segment_key="seg-ambig-b",
+                osm_way_ids="[]",
+                primary_osm_way_id=1001,
+                road_name="Ambiguous Road B",
+                highway="primary",
+                network_layer="motorable",
+                geometry="LINESTRING(73.8595 18.5099, 73.8605 18.5099)",
+                min_lon=73.8595,
+                min_lat=18.5099,
+                max_lon=73.8605,
+                max_lat=18.5099,
+                segment_length_m=100.0,
+                municipality_region_id=AUTH_REGION_ID,
+                active=True,
+            ),
+        ])
+
+    ambig_resp = client.get("/api/v1/road-segments/nearest?lat=18.5100&lon=73.8600")
+    assert ambig_resp.status_code == 200
+    ambig_data = ambig_resp.get_json()["data"]
+    assert ambig_data["matched"] is False
+    assert ambig_data["status"] == "unmatched_ambiguous"
+    assert ambig_data["segment"] is None

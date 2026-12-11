@@ -32,7 +32,7 @@ from ..models import (
     Inspection,
     InspectionAssignment,
 )
-from ..utils.validators import validate_assignment_payload
+from ..utils.validators import normalized_road_key, validate_assignment_payload
 from .id_generation_service import (
     IST,
     IdGenerationError,
@@ -372,11 +372,21 @@ class AssignmentService:
                     if dept is None:
                         raise AssignmentUnauthorizedError()
 
-                    has_location = clean.get("latitude") is not None or clean.get("longitude") is not None
+                    has_location = (
+                        clean.get("latitude") is not None
+                        or clean.get("longitude") is not None
+                        or clean.get("road_segment_id") is not None
+                    )
                     if has_location:
                         self._require_location_schema(session)
                         try:
-                            clean.update(validate_inspection_location(session, dept, clean))
+                            verified_location = validate_inspection_location(session, dept, clean)
+                            clean.update(verified_location)
+                            verified_road_id = verified_location.get("road_id")
+                            clean["road_id"] = verified_road_id
+                            clean["normalized_road_id"] = (
+                                normalized_road_key(str(verified_road_id)) if verified_road_id else None
+                            )
                         except ValueError as exc:
                             raise AssignmentValidationError(
                                 str(exc), fields={"road_segment_id": str(exc)}
@@ -944,8 +954,13 @@ class AssignmentService:
                             "A location correction must include the complete target location state."
                         )
                     self._require_location_schema(session)
+                    dept = session.execute(
+                        select(Department).where(Department.department_id == department_id)
+                    ).scalar_one_or_none()
+                    if dept is None:
+                        raise AssignmentUnauthorizedError()
                     try:
-                        clean.update(validate_inspection_location(session, session.get(Department, department_id), clean))
+                        clean.update(validate_inspection_location(session, dept, clean))
                     except ValueError as exc:
                         raise AssignmentValidationError(str(exc), fields={"location": str(exc)}) from exc
 

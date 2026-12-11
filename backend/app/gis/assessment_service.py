@@ -9,7 +9,7 @@ import json
 import math
 import os
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from shapely import wkt as shapely_wkt
 from sqlalchemy import inspect as sa_inspect, select
@@ -96,6 +96,7 @@ def match_report_to_segment(
     max_accuracy_m: float = 50.0,
     search_radius_m: float = 50.0,
     max_match_distance_m: float = 35.0,
+    candidate_filter: Optional[Callable[[RoadSegment], bool]] = None,
 ) -> Dict[str, object]:
     """
     Match a GPS report to the best nearby active road segment without forcing bad matches.
@@ -130,6 +131,10 @@ def match_report_to_segment(
     candidates = session.execute(stmt).scalars().all()
     if not candidates:
         return {"status": "unmatched_no_road", "segment_id": None, "distance_m": None}
+    if candidate_filter is not None:
+        candidates = [seg for seg in candidates if candidate_filter(seg)]
+        if not candidates:
+            return {"status": "unmatched_out_of_scope", "segment_id": None, "distance_m": None}
 
     scored: List[Tuple[float, float, RoadSegment]] = []
     for seg in candidates:

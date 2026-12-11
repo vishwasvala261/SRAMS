@@ -166,12 +166,14 @@ export async function createAdminAssignment(payload) {
   );
 }
 
-export async function validateAdminInspectionLocation(payload) {
+export async function validateAdminInspectionLocation(payload, { signal } = {}) {
   const csrfToken = await ensureAdminCsrfToken();
   let response;
   try {
-    response = await apiFetch('/api/v1/inspection-locations/validate', {
+    response = await fetch('/api/v1/inspection-locations/validate', {
       method: 'POST',
+      credentials: 'include',
+      signal,
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -179,7 +181,8 @@ export async function validateAdminInspectionLocation(payload) {
       },
       body: JSON.stringify(payload)
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
     throw new AssignmentApiError('Unable to validate this map location right now.');
   }
   const body = await parseJsonResponse(response, 'Unable to validate this map location.');

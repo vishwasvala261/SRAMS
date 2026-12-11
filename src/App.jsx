@@ -2,6 +2,7 @@ import React from 'react';
 import { RouterProvider, useRouter, RouteLink } from './router.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { EngineerAuthProvider } from './context/EngineerAuthContext.jsx';
+import { CitizenAuthProvider } from './context/CitizenAuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import HomePage from './pages/HomePage.jsx';
 import NationalGISPage from './pages/gis/NationalGISPage.jsx';
@@ -26,6 +27,14 @@ import NewInspectionSelection from './pages/engineer/NewInspectionSelection.jsx'
 import EngineerGisWorkspacePage from './pages/engineer/EngineerGisWorkspacePage.jsx';
 import ProtectedAdminRoute from './components/admin/ProtectedAdminRoute.jsx';
 import ProtectedEngineerRoute from './components/engineer/ProtectedEngineerRoute.jsx';
+import ProtectedCitizenRoute from './components/citizen/ProtectedCitizenRoute.jsx';
+import CitizenRegister from './pages/citizen/CitizenRegister.jsx';
+import CitizenLogin from './pages/citizen/CitizenLogin.jsx';
+import CitizenDashboard from './pages/citizen/CitizenDashboard.jsx';
+import CitizenSubmitComplaint from './pages/citizen/CitizenSubmitComplaint.jsx';
+import CitizenComplaintDetail from './pages/citizen/CitizenComplaintDetail.jsx';
+import CitizenProfile from './pages/citizen/CitizenProfile.jsx';
+import CitizenNotifications from './pages/citizen/CitizenNotifications.jsx';
 import Navbar from './components/Navbar.jsx';
 
 function AppRoutes() {
@@ -213,6 +222,57 @@ function AppRoutes() {
     );
   }
 
+  if (pathname === '/citizen/register') {
+    return <CitizenRegister />;
+  }
+
+  if (pathname === '/citizen/login') {
+    return <CitizenLogin />;
+  }
+
+  if (pathname === '/citizen/dashboard' || pathname === '/citizen') {
+    return (
+      <ProtectedCitizenRoute>
+        <CitizenDashboard />
+      </ProtectedCitizenRoute>
+    );
+  }
+
+  if (pathname === '/citizen/complaints/new') {
+    return (
+      <ProtectedCitizenRoute>
+        <CitizenSubmitComplaint />
+      </ProtectedCitizenRoute>
+    );
+  }
+
+  if (pathname.startsWith('/citizen/complaints/')) {
+    const rawId = pathname.slice('/citizen/complaints/'.length);
+    if (rawId && rawId !== 'new' && !rawId.includes('/')) {
+      return (
+        <ProtectedCitizenRoute>
+          <CitizenComplaintDetail reportId={decodeURIComponent(rawId)} />
+        </ProtectedCitizenRoute>
+      );
+    }
+  }
+
+  if (pathname === '/citizen/profile') {
+    return (
+      <ProtectedCitizenRoute>
+        <CitizenProfile />
+      </ProtectedCitizenRoute>
+    );
+  }
+
+  if (pathname === '/citizen/notifications') {
+    return (
+      <ProtectedCitizenRoute>
+        <CitizenNotifications />
+      </ProtectedCitizenRoute>
+    );
+  }
+
   return (
     <div className="app-shell admin-page-shell">
       <Navbar />
@@ -248,7 +308,9 @@ export default function App() {
       <RouterProvider>
         <AuthProvider>
           <EngineerAuthProvider>
-            <AppRoutes />
+            <CitizenAuthProvider>
+              <AppRoutes />
+            </CitizenAuthProvider>
           </EngineerAuthProvider>
         </AuthProvider>
       </RouterProvider>

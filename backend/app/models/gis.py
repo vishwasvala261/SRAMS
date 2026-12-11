@@ -501,15 +501,28 @@ class RoadAssessment(Base):
 class CitizenReport(Base):
     __tablename__ = "citizen_reports"
     __table_args__ = (
+        Index("ix_citizen_reports_citizen", "citizen_id"),
         Index("ix_citizen_reports_segment", "segment_id"),
+        Index("ix_citizen_reports_road", "road_id"),
         Index("ix_citizen_reports_duplicate_group", "duplicate_group_id"),
         Index("ix_citizen_reports_lat_lon", "latitude", "longitude"),
+        Index("ix_citizen_reports_complaint_status", "complaint_status"),
         _mysql_table_opts(large_table=False),
     )
 
     report_id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    citizen_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("citizens.citizen_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
+    )
     segment_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("road_segments.segment_id"), nullable=True
+    )
+    road_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("road_corridors.road_id", ondelete="SET NULL", onupdate="CASCADE"),
+        nullable=True,
     )
     latitude: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
     longitude: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
@@ -519,10 +532,14 @@ class CitizenReport(Base):
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utc_now, server_default=func.now()
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utc_now, server_default=func.now(), onupdate=_utc_now
+    )
     original_image_storage_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     processed_image_storage_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     perceptual_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     processing_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    complaint_status: Mapped[str] = mapped_column(String(32), nullable=False, default="SUBMITTED")
     matching_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     match_distance_m: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     duplicate_group_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
@@ -531,6 +548,8 @@ class CitizenReport(Base):
     )
     privacy_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    title: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
 
 class AiDetectionResult(Base):

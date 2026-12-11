@@ -584,36 +584,106 @@ def test_road_lookup_adapter_and_engineer_assignment_edits(app, clock):
     assert len(updated["activity_history"]) == 2
 
 
-def test_unmatched_manual_pin_assignment_persists_without_road_ids(app, clock, database):
+def test_admin_assignment_rejects_unmatched_manual_pin_and_persists_verified_matched_segment(
+    app, clock, database
+):
+    from app.models.gis import RoadCorridor, RoadSegment
+
     env = _setup_departments_and_users(app)
     client, _admin_id, csrf = env["admin_a1"]
     _client, engineer_id, _csrf = env["eng_a1"]
 
     region_wkt = "POLYGON((73.7 18.4, 74.0 18.4, 74.0 18.6, 73.7 18.6, 73.7 18.4))"
+    outside_wkt = "POLYGON((74.1 18.4, 74.3 18.4, 74.3 18.6, 74.1 18.6, 74.1 18.4))"
     with database.session() as session, session.begin():
-        session.add(AdminRegion(
-            region_id="phase3a-authorized-pmc",
-            name="Pune Municipal Corporation",
-            name_key="punemunicipalcorporation",
-            region_type="municipality",
-            lgd_code="251530",
-            geometry=region_wkt,
-            min_lon=73.7,
-            min_lat=18.4,
-            max_lon=74.0,
-            max_lat=18.6,
-            verification_status="verified",
-            activation_status="active",
-        ))
+        session.add_all([
+            AdminRegion(
+                region_id="phase3a-authorized-pmc",
+                name="Pune Municipal Corporation",
+                name_key="punemunicipalcorporation",
+                region_type="municipality",
+                lgd_code="251530",
+                geometry=region_wkt,
+                min_lon=73.7,
+                min_lat=18.4,
+                max_lon=74.0,
+                max_lat=18.6,
+                verification_status="verified",
+                activation_status="active",
+            ),
+            AdminRegion(
+                region_id="phase3a-outside-region",
+                name="Outside Region",
+                name_key="outsideregion",
+                region_type="municipality",
+                lgd_code="999999",
+                geometry=outside_wkt,
+                min_lon=74.1,
+                min_lat=18.4,
+                max_lon=74.3,
+                max_lat=18.6,
+                verification_status="verified",
+                activation_status="active",
+            ),
+            RoadCorridor(
+                road_id="corridor-pmc-verified-1",
+                road_code="SRAMS-OSM-2001",
+                road_name="Fergusson College Road",
+                region_id="phase3a-authorized-pmc",
+                municipality_region_id="phase3a-authorized-pmc",
+                source_system="osm",
+                external_road_id="2001",
+                road_type="primary",
+                active=True,
+            ),
+            RoadSegment(
+                segment_id="seg-pmc-verified-1",
+                road_id="corridor-pmc-verified-1",
+                segment_key="seg-pmc-verified-1",
+                osm_way_ids="[]",
+                primary_osm_way_id=2001,
+                road_name="Fergusson College Road",
+                highway="primary",
+                network_layer="motorable",
+                geometry="LINESTRING(73.8495 18.5200, 73.8505 18.5200)",
+                min_lon=73.8495,
+                min_lat=18.5200,
+                max_lon=73.8505,
+                max_lat=18.5200,
+                segment_length_m=100.0,
+                municipality_region_id="phase3a-authorized-pmc",
+                active=True,
+            ),
+            RoadSegment(
+                segment_id="seg-outside-1",
+                segment_key="seg-outside-1",
+                osm_way_ids="[]",
+                primary_osm_way_id=2001,
+                road_name="Outside Highway",
+                highway="primary",
+                network_layer="motorable",
+                geometry="LINESTRING(74.15 18.5200, 74.16 18.5200)",
+                min_lon=74.15,
+                min_lat=18.5200,
+                max_lon=74.16,
+                max_lat=18.5200,
+                segment_length_m=100.0,
+                municipality_region_id="phase3a-outside-region",
+                active=True,
+            ),
+        ])
 
-    response = client.post(
+    deadline = (clock.moment + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M")
+
+    # 1. Forged unmatched/manual-pin payload is rejected
+    unmatched_resp = client.post(
         "/api/admin/inspections/assignments",
         json={
             "road_id": None,
             "road_name": "Unmatched map pin",
             "location": "Confirmed field location",
             "assigned_engineer_id": engineer_id,
-            "deadline": (clock.moment + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M"),
+            "deadline": deadline,
             "road_segment_id": None,
             "latitude": 18.52,
             "longitude": 73.85,
@@ -623,16 +693,75 @@ def test_unmatched_manual_pin_assignment_persists_without_road_ids(app, clock, d
         },
         headers={"X-CSRF-Token": csrf},
     )
+    assert unmatched_resp.status_code == 400
+
+    # 2. Forged road_id or out-of-scope segment is rejected
+    forged_road_resp = client.post(
+        "/api/admin/inspections/assignments",
+        json={
+            "road_id": "FORGED-ROAD-ID",
+            "road_name": "Fergusson College Road",
+            "location": "Pune Municipal Corporation · 18.520000, 73.850000",
+            "assigned_engineer_id": engineer_id,
+            "deadline": deadline,
+            "road_segment_id": "seg-pmc-verified-1",
+            "latitude": 18.52,
+            "longitude": 73.85,
+            "location_match_status": "matched",
+            "location_source": "map_pin",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert forged_road_resp.status_code == 400
+
+    out_of_scope_resp = client.post(
+        "/api/admin/inspections/assignments",
+        json={
+            "road_id": None,
+            "road_name": "Outside Highway",
+            "location": "Outside · 18.520000, 74.155000",
+            "assigned_engineer_id": engineer_id,
+            "deadline": deadline,
+            "road_segment_id": "seg-outside-1",
+            "latitude": 18.52,
+            "longitude": 74.155,
+            "location_match_status": "matched",
+            "location_source": "map_pin",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert out_of_scope_resp.status_code == 400
+
+    # 3. Valid matched segment revalidates server-side & persists verified parent road_id
+    response = client.post(
+        "/api/admin/inspections/assignments",
+        json={
+            "road_id": "corridor-pmc-verified-1",
+            "road_name": "Client Spoofed Name",
+            "location": "Pune Municipal Corporation · 18.520000, 73.850000",
+            "assigned_engineer_id": engineer_id,
+            "deadline": deadline,
+            "road_segment_id": "seg-pmc-verified-1",
+            "latitude": 18.52,
+            "longitude": 73.85,
+            "location_match_status": "matched",
+            "location_source": "map_pin",
+            "admin_region_id": "forged-region",
+            "match_distance_m": 999.0,
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
 
     assert response.status_code == 201, response.get_json()
     payload = response.get_json()["assignment"]
-    assert payload["road_id"] is None
-    assert payload["normalized_road_id"] is None
-    assert payload["road_segment_id"] is None
-    assert payload["location_match_status"] == "unmatched"
-    assert payload["location_source"] == "manual_pin"
-    assert payload["latitude"] == 18.52
-    assert payload["longitude"] == 73.85
+    assert payload["road_id"] == "corridor-pmc-verified-1"
+    assert payload["road_segment_id"] == "seg-pmc-verified-1"
+    assert payload["road_name"] == "Fergusson College Road"
+    assert payload["location_match_status"] == "matched"
+    assert payload["location_source"] == "map_pin"
+    assert payload["admin_region_id"] == "phase3a-authorized-pmc"
+    assert payload["admin_region_name"] == "Pune Municipal Corporation"
+    assert payload["match_distance_m"] == 0.0
 
     with database.session() as session:
         persisted = session.execute(
@@ -640,8 +769,10 @@ def test_unmatched_manual_pin_assignment_persists_without_road_ids(app, clock, d
                 InspectionAssignment.assignment_id == payload["assignment_id"]
             )
         ).scalar_one()
-        assert persisted.road_id is None
-        assert persisted.normalized_road_id is None
-        assert persisted.active_road_key is None
-        assert persisted.location_match_status == "unmatched"
-        assert persisted.location_source == "manual_pin"
+        assert persisted.road_id == "corridor-pmc-verified-1"
+        assert persisted.road_segment_id == "seg-pmc-verified-1"
+        assert persisted.road_name == "Fergusson College Road"
+        assert persisted.admin_region_id == "phase3a-authorized-pmc"
+        assert persisted.location_match_status == "matched"
+        assert persisted.location_source == "map_pin"
+        assert persisted.match_distance_m == 0.0

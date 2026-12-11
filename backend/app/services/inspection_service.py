@@ -356,7 +356,9 @@ class InspectionService:
 
     def _apply_validated_fields(self, session, record: Inspection, clean: Dict[str, object]) -> None:
         if clean.get("road_segment_id"):
-            department = session.get(Department, record.department_id)
+            department = session.execute(
+                select(Department).where(Department.department_id == record.department_id)
+            ).scalar_one_or_none()
             if department is None:
                 raise InspectionValidationError("Inspection department could not be verified.")
             try:

@@ -40,6 +40,8 @@ def create_app(
         admin_engineer_routes,
         assignment_routes,
         auth_routes,
+        citizen_auth_routes,
+        citizen_routes,
         department_routes,
         engineer_auth_routes,
         engineer_routes,
@@ -51,6 +53,8 @@ def create_app(
     from .services.assignment_service import AssignmentService
     from .services.auth_service import AuthService
     from .services.authentication_service import AuthenticationService
+    from .services.citizen_auth_service import CitizenAuthService
+    from .services.citizen_service import CitizenService
     from .utils.rate_limit import SlidingWindowRateLimiter
     from .services.directory_service import LocationDirectoryService
     from .services.engineer_auth_service import EngineerAuthService
@@ -106,6 +110,26 @@ def create_app(
         notifications=notifications,
         clock=clock,
     )
+    citizen_auth = CitizenAuthService(
+        database,
+        session_ttl_seconds=config.session_ttl_seconds,
+        password_hash_method=config.password_hash_method,
+        clock=clock,
+    )
+    citizen_complaints = CitizenService(
+        database,
+        upload_dir=str(config.inspection_upload_dir).rstrip("\\/") + "_citizen",
+        privacy_storage_dir=config.gis_privacy_storage_dir,
+        ai_model_path=config.ai_damage_model_path,
+        ai_enabled=config.ai_damage_enabled,
+        ai_confidence_threshold=config.ai_damage_confidence_threshold,
+        ai_iou_threshold=config.ai_damage_iou_threshold,
+        max_attachment_bytes=config.max_photo_size_bytes,
+        gis_gps_max_accuracy_m=config.gis_gps_max_accuracy_m,
+        gis_gps_match_max_distance_m=config.gis_gps_match_max_distance_m,
+        gis_duplicate_radius_m=config.gis_duplicate_radius_m,
+        clock=clock,
+    )
 
     app.extensions["srams"] = {
         "config": config,
@@ -119,6 +143,8 @@ def create_app(
         "rate_limiter": rate_limiter,
         "engineers": engineers,
         "engineer_auth": engineer_auth,
+        "citizen_auth": citizen_auth,
+        "citizen_complaints": citizen_complaints,
         "inspections": inspections,
         "assignments": assignments,
         "notifications": notifications,
@@ -138,9 +164,10 @@ def create_app(
             "/api/engineers/login",
             "/api/auth/login",
             "/api/engineer/auth/login",
+            "/api/citizen/auth/login",
         }:
             allowed, retry_after = rate_limiter.check(f"auth:{client_ip}", limit=20, window_seconds=60)
-        elif path in {"/api/departments/register", "/api/v1/reports"}:
+        elif path in {"/api/departments/register", "/api/citizen/auth/register", "/api/v1/reports"}:
             allowed, retry_after = rate_limiter.check(f"write:{path}:{client_ip}", limit=30, window_seconds=60)
         else:
             return None
@@ -214,6 +241,8 @@ def create_app(
     app.register_blueprint(auth_routes.bp)
     app.register_blueprint(engineer_routes.bp)
     app.register_blueprint(engineer_auth_routes.bp)
+    app.register_blueprint(citizen_auth_routes.bp)
+    app.register_blueprint(citizen_routes.bp)
     app.register_blueprint(inspection_routes.bp)
     app.register_blueprint(assignment_routes.bp)
     app.register_blueprint(gis_routes.bp)

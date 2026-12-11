@@ -74,6 +74,7 @@ from ..models.gis import (
     RoadSegment,
     RoadSegmentSource,
     RoadWayMetadata,
+    has_road_corridor_schema,
     road_segment_load_options,
     safe_segment_road_id,
 )
@@ -746,6 +747,7 @@ def nearest_road_segment():
             longitude=lon,
             search_radius_m=max_distance,
             max_match_distance_m=max_distance,
+            candidate_filter=lambda candidate: _segment_accessible_for_staff(session, candidate, allowed_ids),
         )
         segment_id = match.get("segment_id")
         if not segment_id:
@@ -753,16 +755,55 @@ def nearest_road_segment():
         seg = session.get(RoadSegment, str(segment_id), options=road_segment_load_options(session))
         if seg is None or not _segment_accessible_for_staff(session, seg, allowed_ids):
             return _ok({"matched": False, "status": "unmatched_out_of_scope", "distance_m": None, "segment": None})
+        parent_road_id = safe_segment_road_id(seg)
+        corridor = None
+        if has_road_corridor_schema(session):
+            if not parent_road_id:
+                return _ok({
+                    "matched": False,
+                    "status": "unmatched_missing_parent_road",
+                    "distance_m": match.get("distance_m"),
+                    "segment_id": seg.segment_id,
+                    "road_id": None,
+                    "segment": None,
+                    "reason": "Matched road segment is missing its parent Road ID.",
+                })
+            corridor = session.get(RoadCorridor, parent_road_id)
+            if corridor is None:
+                return _ok({
+                    "matched": False,
+                    "status": "unmatched_missing_parent_road",
+                    "distance_m": match.get("distance_m"),
+                    "segment_id": seg.segment_id,
+                    "road_id": None,
+                    "segment": None,
+                    "reason": "Matched road segment references a missing parent corridor.",
+                })
+
         region_id = seg.municipality_region_id or seg.subdistrict_region_id or seg.district_region_id or seg.state_region_id
         region = session.get(AdminRegion, region_id) if region_id else None
         meta = session.get(RoadWayMetadata, int(seg.primary_osm_way_id)) if seg.primary_osm_way_id else None
         return _ok({
             "matched": True,
             "status": "matched",
+            "location_match_status": "matched",
             "distance_m": match.get("distance_m"),
+            "match_distance_m": match.get("distance_m"),
+            "segment_id": seg.segment_id,
             "segment": _segment_geojson_feature(seg),
-            "road_name": (meta.name if meta and meta.name else None) or seg.road_name or seg.road_ref,
-            "road_id": safe_segment_road_id(seg),
+            "road_name": (
+                (meta.name if meta and meta.name else None)
+                or (corridor.road_name if corridor else None)
+                or seg.road_name
+                or seg.road_ref
+                or "Unnamed verified road"
+            ),
+            "road_id": corridor.road_id if corridor else parent_road_id,
+            "road_code": corridor.road_code if corridor else None,
+            "road_ref": seg.road_ref,
+            "road_type": (corridor.road_type if corridor and corridor.road_type else None) or seg.highway,
+            "latitude": lat,
+            "longitude": lon,
             "region_name": region.name if region else None,
             "region_id": region.region_id if region else None,
         })
